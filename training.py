@@ -8,9 +8,11 @@ import os
 from torch.utils.data import WeightedRandomSampler
 import matplotlib.pyplot as plt
 import random
-from common import DATASET_DIR, MODEL_DIR, vocab_letters, MODEL_PARAM_KEYS, CLS_TOKEN, PAD_TOKEN, MASK_TOKEN, TOKENIZATIONS, tokenize, build_vocab
+from common import (DATASET_DIR, MODEL_DIR, vocab_letters, MODEL_PARAM_KEYS, CLS_TOKEN, PAD_TOKEN, MASK_TOKEN,
+                    BOS_TOKEN, EOS_TOKEN, TOKENIZATIONS, ARCHS, tokenize, build_vocab, special_tokens)
 
 number_pl = None
+arch = "bert"  # "bert": masked LM, bidirectional attention; "gpt": next-token LM, causal attention
 cls = None
 letters = []
 vocab = []
@@ -33,7 +35,7 @@ history = []
 best_dev_loss = None
 best_epoch = None
 
-# label of the positions ignored by the MLM loss (not masked, padding, [CLS]); PyTorch's conventional value
+# label of the positions ignored by the loss (BERT: not masked, padding, [CLS]; GPT: padding); PyTorch's conventional value
 IGNORE_INDEX = -100
 
 DEFAULT_LR = 3e-3  # learning rate of AdamW (--lr)
@@ -43,7 +45,9 @@ mlm_prob = DEFAULT_MLM_PROB  # set from --mlm_prob in main()
 def encode(i, max_len, t=True):
     formula = str(tfg.true_le(i)) if t else str(tfg.false_le(i))
     ids = [tok_to_id[tok] for tok in tokenize(formula, tokenization)]
-    if cls:
+    if arch == "gpt":
+        ids = [tok_to_id[BOS_TOKEN]] + ids + [tok_to_id[EOS_TOKEN]]
+    elif cls:
         ids = [tok_to_id[CLS_TOKEN]] + ids
     real_len = len(ids)
     ids += [tok_to_id[PAD_TOKEN]] * (max_len - real_len)
@@ -61,14 +65,20 @@ class EncoderTransformer(nn.Module):
     self.pos_emb = nn.Embedding(max_len, hidden) 
     encoder_layer = nn.TransformerEncoderLayer(d_model=hidden, nhead=heads, dim_feedforward=hidden*4,batch_first=True) 
     self.encoder = nn.TransformerEncoder(encoder_layer,num_layers=layers)
-    self.mlm_head = nn.Linear(hidden, vocab_size) 
+    self.mlm_head = nn.Linear(hidden, vocab_size)  # (for GPT-style models: predicts the next token)
+    self.causal = (arch == "gpt")  # (not a parameter: the checkpoints of both architectures have the same structure)
 
   def forward(self, input_ids, attention_mask):
     B,T= input_ids.shape
     positions = torch.arange(T, device=input_ids.device).unsqueeze(0).expand(B, T)
     x = self.tok_emb(input_ids) + self.pos_emb(positions)
     pad_mask = (attention_mask == 0)  # True = ignore this position
-    hidden = self.encoder(x, src_key_padding_mask=pad_mask)
+    if self.causal:
+        # True = position j cannot be attended to from position i < j (every position sees at least [BOS])
+        causal_mask = torch.triu(torch.ones(T, T, dtype=torch.bool, device=input_ids.device), diagonal=1)
+        hidden = self.encoder(x, mask=causal_mask, src_key_padding_mask=pad_mask, is_causal=True)
+    else:
+        hidden = self.encoder(x, src_key_padding_mask=pad_mask)
     logits = self.mlm_head(hidden)
     return hidden, logits    
 
@@ -84,8 +94,22 @@ def mask_tokens(input_ids, attention_mask):
     masked_input[mask] = mask_id
     return masked_input, labels
 
+def next_token_labels(input_ids, attention_mask):
+    # labels of a GPT-style model: the label at position t is the token at position t+1 (ignored for padding)
+    labels = torch.full_like(input_ids, IGNORE_INDEX)
+    following = input_ids[:, 1:].clone()
+    following[attention_mask[:, 1:] == 0] = IGNORE_INDEX
+    labels[:, :-1] = following
+    return labels
+
+def inputs_and_labels(input_ids, attention_mask):
+    # the input of the model and the labels of its outputs, for the architecture's training objective
+    if arch == "gpt":
+        return input_ids, next_token_labels(input_ids, attention_mask)
+    return mask_tokens(input_ids, attention_mask)
+
 def train_step(input_ids, attention_mask):
-    masked_input, labels = mask_tokens(input_ids, attention_mask)
+    masked_input, labels = inputs_and_labels(input_ids, attention_mask)
     if not (labels != IGNORE_INDEX).any():
         # no token was masked (unlikely, but possible for a small batch of short formulas, e.g. the last
         # batch of an epoch): the mean cross-entropy would be 0/0 = NaN (with zero gradients), which would
@@ -150,6 +174,7 @@ def main():
     parser.add_argument("--seed", type=int, default=0, help="seed for model init and sampling")
     parser.add_argument("--patience", type=int, default=5, help="stop after this many consecutive epochs with no dev loss improvement; halves lr on each bad epoch")
     parser.add_argument("--tokenization", choices=TOKENIZATIONS, default="char") 
+    parser.add_argument("--arch", choices=ARCHS, default="bert", help="bert: masked LM with bidirectional attention; gpt: next-token LM with causal attention")
     parser.add_argument("--lr", type=float, default=DEFAULT_LR, help="initial learning rate of AdamW (halved on each epoch without dev loss improvement)")
     parser.add_argument("--mlm_prob", type=float, default=DEFAULT_MLM_PROB, help="probability for each token to be masked")
     args = parser.parse_args()
@@ -157,15 +182,20 @@ def main():
         parser.error("--lr must be positive")
     if not 0 < args.mlm_prob <= 1:
         parser.error("--mlm_prob must be in (0, 1]")
+    if args.arch == "gpt" and args.cls:
+        parser.error("--cls is not supported with --arch gpt ([CLS] would only see itself; use the last position)")
+    if args.arch == "gpt" and args.mlm_prob != DEFAULT_MLM_PROB:
+        parser.error("--mlm_prob does not apply to --arch gpt (no masking)")
 
     torch.manual_seed(args.seed)
     random.seed(args.seed)
 
-    global hidden, heads, layers, idx_t, dev_t, number_pl, cls, max_len, vocab, letters, tok_to_id, vocab_size, pad_id, mask_id, tokenization, tfg, mlm_prob
+    global hidden, heads, layers, idx_t, dev_t, number_pl, cls, max_len, vocab, letters, tok_to_id, vocab_size, pad_id, mask_id, tokenization, tfg, mlm_prob, arch
 
     folder = DATASET_DIR / args.dataset_folder
 
     cls = args.cls
+    arch = args.arch
     mlm_prob = args.mlm_prob
     tokenization = args.tokenization
     batch_size = args.batch_size
@@ -230,7 +260,7 @@ def main():
     dev_f = pickle.load(open(folder / "dev_f.pkl", "rb"))
 
     # build the vocabulary (using the appropriate alphabet)
-    vocab = build_vocab(logic, cls, tokenization, letters)
+    vocab = build_vocab(logic, cls, tokenization, letters, arch=arch)
 
     tok_to_id = {tok: i for i, tok in enumerate(vocab)}
     
@@ -245,11 +275,10 @@ def main():
                   max(seq_len(str(tfg.true_le(i))) for i in dev_t),
                   max(seq_len(str(tfg.false_le(i))) for i in dev_f))
     
-    if cls:
-        max_len += 1
+    max_len += len(special_tokens(arch, cls))
     vocab_size = len(vocab)
     pad_id = tok_to_id[PAD_TOKEN]
-    mask_id = tok_to_id[MASK_TOKEN]
+    mask_id = tok_to_id.get(MASK_TOKEN)  # (None for GPT-style models)
 
     # create model, optimizer and loss function
     global model, optimizer, loss_fn, dataloader, device, dataset, dev_dataset, dev_dataloader
@@ -280,12 +309,12 @@ def main():
     dev_dataset = FormulaDataset(dev_t, max_len)
     dev_dataloader_raw = DataLoader(dev_dataset, batch_size=batch_size, shuffle=False)
 
-    # freeze dev masking pattern once, same for every run/epoch
+    # freeze dev masking pattern once, same for every run/epoch (GPT-style: deterministic next-token labels)
     torch.manual_seed(args.seed)  # reuse the same fixed seed so both conditions see identical dev masking
     fixed_dev_batches = []
     with torch.no_grad():
         for batch_input_ids, batch_attention_mask, _ in dev_dataloader_raw:
-            masked_input, labels = mask_tokens(batch_input_ids, batch_attention_mask)
+            masked_input, labels = inputs_and_labels(batch_input_ids, batch_attention_mask)
             fixed_dev_batches.append((masked_input, labels, batch_attention_mask))
 
     # wrap it as something eval_loss can iterate the same way every time
@@ -293,6 +322,8 @@ def main():
     
     # folders to save the checkpoints
     suffix = ""
+    if args.arch == "gpt":
+        suffix += "_gpt"
     if args.cls:
         suffix += "_cls"
     if args.r_bias:
@@ -366,7 +397,7 @@ def main():
     p_out = out_dir / "params.pkl"
     model_params = {"dataset_folder": args.dataset_folder, "cls": cls, "batch_size": batch_size, "epochs": epochs,
                     "hidden": hidden, "heads": heads, "layers": layers, "r_bias": args.r_bias,
-                    "tokenization": tokenization, "logic": logic, "arch": "bert",
+                    "tokenization": tokenization, "logic": logic, "arch": arch,
                     "args": vars(args)}  # all the command-line arguments (seed, bias_power, ...)
     assert set(model_params) == set(MODEL_PARAM_KEYS) | {"args"}
     with open(p_out, "wb") as f:

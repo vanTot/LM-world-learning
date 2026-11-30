@@ -66,6 +66,69 @@ class TestTraining(unittest.TestCase):
 
 
 @unittest.skipIf(torch is None, "torch not installed")
+class TestArchitectures(unittest.TestCase):
+    def setUp(self):
+        import training as tr
+        import tf_generation as tfg
+        from common import build_vocab
+        self.tr = tr
+        tfg.setup(4, 3, {"a", "c"}, [])
+        tr.tfg, tr.tokenization, tr.cls = tfg, "char", False
+        self.vocab = build_vocab("pl", False, "char", tfg.letters, arch="gpt")
+        tr.tok_to_id = {t: i for i, t in enumerate(self.vocab)}
+        tr.vocab_size, tr.hidden, tr.heads, tr.layers, tr.max_len, tr.pad_id = len(self.vocab), 16, 2, 2, 30, 0
+
+    def tearDown(self):
+        self.tr.arch = "bert"
+
+    def test_encode_gpt(self):
+        tr = self.tr
+        tr.arch = "gpt"
+        ids, mask = tr.encode(0, 12)
+        s = str(tr.tfg.true_le(0))
+        self.assertEqual([self.vocab[i] for i in ids[:len(s) + 2]], ["[BOS]"] + list(s) + ["[EOS]"])
+        self.assertEqual(sum(mask), len(s) + 2)
+        self.assertTrue(all(i == 0 for i in ids[len(s) + 2:]))
+
+    def test_next_token_labels(self):
+        ids = torch.tensor([[1, 7, 8, 2, 0, 0], [1, 9, 2, 0, 0, 0]])
+        mask = (ids != 0).long()
+        labels = self.tr.next_token_labels(ids, mask)
+        I = self.tr.IGNORE_INDEX
+        self.assertEqual(labels.tolist(), [[7, 8, 2, I, I, I], [9, 2, I, I, I, I]])
+
+    def hidden_states(self, arch, ids):
+        tr = self.tr
+        tr.arch = arch
+        torch.manual_seed(0)
+        model = tr.EncoderTransformer().eval()
+        with torch.no_grad():
+            return model(ids, torch.ones_like(ids))[0]
+
+    def test_causality(self):
+        a = torch.tensor([[1, 5, 6, 7, 8, 9, 2]])
+        b = a.clone()
+        b[0, 4] = 10  # change the token at position 4
+        for arch, causal in (("gpt", True), ("bert", False)):
+            ha, hb = self.hidden_states(arch, a), self.hidden_states(arch, b)
+            self.assertEqual(torch.allclose(ha[0, :4], hb[0, :4]), causal, arch)  # earlier positions
+            self.assertFalse(torch.allclose(ha[0, 4:], hb[0, 4:]), arch)  # this and later positions
+
+    def test_gpt_train_step(self):
+        tr = self.tr
+        tr.arch = "gpt"
+        torch.manual_seed(0)
+        tr.model = tr.EncoderTransformer()
+        tr.optimizer = torch.optim.AdamW(tr.model.parameters(), lr=3e-3)
+        tr.loss_fn = torch.nn.CrossEntropyLoss(ignore_index=tr.IGNORE_INDEX)
+        batch = [tr.encode(i, 30) for i in range(0, 40, 3)]
+        ids, mask = torch.tensor([b[0] for b in batch]), torch.tensor([b[1] for b in batch])
+        losses = [tr.train_step(ids, mask) for _ in range(30)]
+        self.assertTrue(all(l == l for l in losses))  # no NaN
+        self.assertLess(losses[-1], losses[0] / 2)
+
+
+@unittest.skipIf(torch is None, "torch not installed")
 class TestMasking(unittest.TestCase):
     def test_mlm_prob(self):
         import training as tr
