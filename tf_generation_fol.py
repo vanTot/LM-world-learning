@@ -23,8 +23,10 @@ def form(i, d, bag):
         return cache[cache_key]
 
     if d == 1: # blocks of predicates vs. variable combos (one block per arity group)
-        cur_arity = 1
-        cur_var_combos = list(itertools.product(bag, repeat=cur_arity)) if k > 0 else [] # variables drawn only from the bag
+        # start from the smallest arity (`p` is sorted by arity); 0-ary predicates have exactly one
+        # (empty) combo even when the bag is empty, consistently with C[1][k] = sum(k ** arity)
+        cur_arity = p[0].arity if p else 0
+        cur_var_combos = list(itertools.product(bag, repeat=cur_arity)) # variables drawn only from the bag
         # poss_combos = how many predicates with this arity * how many bound variables combos for this arity 
         poss_combos = len(cur_var_combos) * sum([(it.arity == cur_arity) for it in p])
         pred_idx = 0
@@ -33,7 +35,7 @@ def form(i, d, bag):
             i = i - poss_combos
             pred_idx += sum([(it.arity == cur_arity) for it in p])
             cur_arity += 1
-            cur_var_combos = list(itertools.product(bag, repeat=cur_arity)) if k > 0 else []
+            cur_var_combos = list(itertools.product(bag, repeat=cur_arity))
             poss_combos = len(cur_var_combos) * sum([(it.arity == cur_arity) for it in p])
 
         pred, var = divmod(i, len(cur_var_combos))
