@@ -67,6 +67,52 @@ def enumerate_occurrences_tagged(formula):
         raise TypeError(f"Unhandled formula type: {type(formula)}")
 
 
+def collect_singleton_occurrences(dev_true_indices, model, domain, target_count, t0=None):
+    # Returns (records, total_processed): one record per variable occurrence whose "profile" (the set of
+    # domain elements that keep the formula true when only this occurrence is replaced by them) is a singleton.
+    # Single deterministic sweep: the records of an idx are a pure function of idx, so sweeping
+    # dev_true_indices several times would only add exact duplicates of the records of the first sweep.
+    import time
+    if t0 is None:
+        t0 = time.time()
+    filtered_dev = []  # one entry per singleton-profile OCCURRENCE (this is what target_count counts)
+    total_processed = 0
+
+    for idx in dev_true_indices:
+        if len(filtered_dev) >= target_count:
+            break
+        if total_processed % 20 == 0:
+            print(f"  ...processing formula #{total_processed} (idx={idx}), "
+                  f"singletons found so far: {len(filtered_dev)}, "
+                  f"elapsed = {time.time()-t0:.1f}s", flush=True)
+        total_processed += 1
+
+        f = form_le(idx, 0, [])
+        variants, full_str, occ_positions = enumerate_occurrences_tagged(f)
+        pos_lookup = dict(occ_positions)
+
+        for variant, fv, orig_var in variants:
+            profile = set()
+            for i in domain:
+                if variant.check(model, VarAssignment({fv: i})):
+                    profile.add(i)
+
+            if len(profile) == 1:
+                filtered_dev.append({
+                    "idx": idx,
+                    "formula_str": full_str,
+                    "char_idx": pos_lookup[fv],
+                    "orig_var": str(orig_var),
+                    "witness": next(iter(profile)),
+                })
+                if len(filtered_dev) >= target_count:
+                    break
+
+    if len(filtered_dev) < target_count:
+        print(f"Only {len(filtered_dev)} singleton occurrences found in the {len(dev_true_indices)} formulas "
+              f"(target_count = {target_count}).")
+    return filtered_dev, total_processed
+
 def main():
     print("starting")
     parser = argparse.ArgumentParser()
@@ -112,73 +158,19 @@ def main():
     print("len(dev_true_indices):", len(dev_true_indices))
     print("len(set(dev_true_indices)):", len(set(dev_true_indices)))
 
-    # one entry per singleton-profile OCCURRENCE (this is what target_count counts)
-    filtered_dev = []
-
-    total_processed = 0
-    n_passes = 0
     t0 = time.time()
-
-    while len(filtered_dev) < target_count:
-        n_passes += 1
-        added_this_pass = 0
-        pass_seen = set()
-        stop = False
-
-        for idx in dev_true_indices:
-            if total_processed % 20 == 0:
-                print(f"  ...processing formula #{total_processed} (idx={idx}), "
-                      f"singletons found so far: {len(filtered_dev)}, "
-                      f"elapsed = {time.time()-t0:.1f}s", flush=True)
-            pass_seen.add(idx)
-            total_processed += 1
-
-            f = form_le(idx, 0, [])
-            variants, full_str, occ_positions = enumerate_occurrences_tagged(f)
-            pos_lookup = dict(occ_positions)
-
-            for variant, fv, orig_var in variants:
-                profile = set()
-                for i in domain:
-                    assignment = VarAssignment({fv: i})
-                    if variant.check(model, assignment):
-                        profile.add(i)
-
-                if len(profile) == 1:
-                    filtered_dev.append({
-                        "idx": idx,
-                        "formula_str": full_str,
-                        "char_idx": pos_lookup[fv],
-                        "orig_var": str(orig_var),
-                        "witness": next(iter(profile)),
-                    })
-                    added_this_pass += 1
-                    if len(filtered_dev) >= target_count:
-                        stop = True
-                        break
-
-            if stop:
-                break
-
-        print(f"pass {n_passes}: distinct idx seen this pass = {len(pass_seen)}, "
-            f"singleton occurrences added this pass = {added_this_pass}, "
-            f"total formulas processed so far = {total_processed}, "
-            f"filtered_dev so far = {len(filtered_dev)}, elapsed = {time.time()-t0:.1f}s")
-
-        if added_this_pass == 0:
-            print("No new singleton occurrences found this pass: stopping to avoid infinite loop.")
-            break
+    filtered_dev, total_processed = collect_singleton_occurrences(dev_true_indices, model, domain, target_count, t0=t0)
 
     #convert to format used in next plot
     filtered_dev = convert_to_plotting_format(filtered_dev)
 
-    print(f"TOTAL: {total_processed} formulas processed across {n_passes} pass(es), "
-        f"{len(filtered_dev)} singleton occurrences kept, {time.time()-t0:.1f}s elapsed")
+    print(f"TOTAL: {total_processed} formulas processed, "
+        f"{len(filtered_dev)} formulas with singleton occurrences kept, {time.time()-t0:.1f}s elapsed")
 
     with open(data_dir / "dev_data.pkl", "wb") as f:
         pickle.dump(filtered_dev, f)
 
-    print(f"Saved {len(filtered_dev)} singleton occurrence records to {data_dir / 'dev_data.pkl'}")
+    print(f"Saved {len(filtered_dev)} (idx, singleton occurrences) records to {data_dir / 'dev_data.pkl'}")
 
 
 if __name__ == "__main__":
