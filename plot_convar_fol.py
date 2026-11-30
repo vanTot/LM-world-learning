@@ -126,7 +126,7 @@ def main():
     parser.add_argument("--model", required=True, help="name of the folder of the model that'll be used")
     parser.add_argument("--epoch", required=True, help="epoch that will be used")
     parser.add_argument("--dataset_folder", required=True,
-                         help="dataset folder containing dev_data.pkl (output of plotting_fol.py)")
+                         help="dataset folder containing dev_data.pkl (output of filter_uw_fol.py or filter_uw_fol2.py)")
     parser.add_argument("--alt_world", type=int, default=None)
     parser.add_argument("--color_by", choices=["value", "var"], default="value",
                          help="color t-SNE points by the domain element the variable maps to, "
@@ -164,7 +164,7 @@ def main():
     dev_data_path = r_folder / "dev_data.pkl"
     if not dev_data_path.exists():
         raise FileNotFoundError(
-            f"{dev_data_path} not found -- run plotting_fol.py on this dataset folder first "
+            f"{dev_data_path} not found -- run filter_uw_fol.py (or filter_uw_fol2.py) on this dataset folder first "
             f"to produce the filtered dev_data.pkl."
         )
     with open(dev_data_path, "rb") as f:
@@ -173,6 +173,21 @@ def main():
     n = 0 if args.char == "v" else 1
     idx_list = [idx for idx, _ in dev_data]
     positions_by_idx = {idx: [(item[0]-n, item[1]) for item in results] for idx, results in dev_data}
+
+    if args.char == "eq":
+        # dev_data contains the positions of all the occurrences of a variable (the one right after "∃" and
+        # the bound occurrences inside predicate applications); shifting a bound occurrence by one lands on
+        # "(" or ",", not on a quantifier, so only keep the positions that actually are an "∃".
+        n_before = sum(len(r) for r in positions_by_idx.values())
+        for idx in idx_list:
+            formula_str = str(tfg.form_le(idx, 0, []))
+            positions_by_idx[idx] = [(c, w) for c, w in positions_by_idx[idx] if c >= 0 and formula_str[c] == "∃"]
+        idx_list = [idx for idx in idx_list if positions_by_idx[idx]]
+        n_after = sum(len(r) for r in positions_by_idx.values())
+        print(f"--char eq: kept {n_after}/{n_before} positions (those preceded by an existential quantifier).")
+        if n_after == 0:
+            raise ValueError("--char eq: no position of dev_data.pkl follows an existential quantifier "
+                             "(filter_uw_fol2.py only records variable occurrences inside predicate applications).")
 
     # dev_data.pkl comes from filtering dev_true_indices, so these are all "true" formulas
     dataset = tr.FormulaDataset(idx_list, max_len, t=True)
