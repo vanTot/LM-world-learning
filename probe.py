@@ -9,7 +9,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from common import load_model_params
+from common import MODEL_DIR, DATASET_DIR, PROBE_RESULTS_DIR, load_model_params, reps_folder
 
 FRACTIONS = [0.001, 0.002, 0.004, 0.008, 0.016, 0.032,
              0.0625, 0.125, 0.25, 0.5, 1.0]
@@ -193,17 +193,16 @@ def main():
     p.add_argument("--dev_frac", type=float, default=0.1, help="fraction of the combined true+false set held out as dev")
     args = p.parse_args()
 
-    project_root = Path(__file__).resolve().parent
 
     if args.dataset_folder is None:
-            model_folder = project_root / "model" / args.model 
+            model_folder = MODEL_DIR / args.model 
             dataset_folder = load_model_params(model_folder)["dataset_folder"]
     else:
         dataset_folder = args.dataset_folder
 
-    rp_folder = project_root / "reps" / args.model / args.epoch / args.rep_type / dataset_folder
+    rp_folder = reps_folder(args.model, args.epoch, args.rep_type, dataset_folder)
 
-    ds_folder = project_root / "dataset" / dataset_folder
+    ds_folder = DATASET_DIR / dataset_folder
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -273,7 +272,7 @@ def main():
     }
 
     suffix = f"-w{args.w_idx}" if args.task == 2 else ""
-    out = project_root / "probe_results" / f"{args.model}-{args.epoch}-{dataset_folder}-{args.rep_type}-{args.task}{suffix}.json"
+    out = PROBE_RESULTS_DIR / f"{args.model}-{args.epoch}-{dataset_folder}-{args.rep_type}-{args.task}{suffix}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
 
     with open(out, "w") as f:

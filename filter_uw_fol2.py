@@ -3,6 +3,7 @@ from pathlib import Path
 import numpy as np
 from classes_fol import PredApp, Neg, Ex, Conj, V, P, InterpretationFunc, Model, VarAssignment
 from tf_generation_fol import form_le, setup
+from common import DATASET_DIR
 import argparse
 from collections import defaultdict
 
@@ -124,8 +125,7 @@ def main():
     folder_name = args.folder_name
     target_count = args.target_count
 
-    project_root = Path(__file__).resolve().parent
-    data_dir = project_root / "dataset" / folder_name
+    data_dir = DATASET_DIR / folder_name
 
     with open(data_dir / "params.pkl", "rb") as f:
         params = pickle.load(f)

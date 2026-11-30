@@ -5,6 +5,7 @@ import argparse
 from pathlib import Path
 import classes as cl
 import tf_generation as tfg
+from common import DATASET_DIR
 import pickle
 import numpy as np
 
@@ -14,8 +15,7 @@ def main():
 
     args = p.parse_args()
 
-    project_root = Path(__file__).resolve().parent
-    folder = project_root / "dataset" / args.folder
+    folder = DATASET_DIR / args.folder
 
     act_world = pickle.load(open(folder / "act_world.pkl", "rb"))
     alt_worlds = pickle.load(open(folder / "alt_worlds.pkl", "rb"))
@@ -46,7 +46,7 @@ def main():
             w_truths["dev_f"][world].append(truth)
 
  
-    mean_path = project_root/ "dataset" / args.folder / "alt_truths.pkl"
+    mean_path = DATASET_DIR / args.folder / "alt_truths.pkl"
     with open(mean_path, "wb") as f:
         pickle.dump(w_truths, f)
     print(f"Saved alternative world truths to dataset/{args.folder}/alt_truths.pkl")

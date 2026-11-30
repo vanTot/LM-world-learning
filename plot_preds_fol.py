@@ -13,7 +13,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import training as T
-from common import load_model_params, PAD_TOKEN
+from common import MODEL_DIR, DATASET_DIR, load_model_params, PAD_TOKEN
 
 
 def find_checkpoint(model_dir: Path, epoch):
@@ -48,8 +48,8 @@ def load_vocab(model_dir: Path):
     return vocab
 
 
-def load_predicate_info(project_root: Path, dataset_folder: str):
-    dpath = project_root / "dataset" / dataset_folder / "params.pkl"
+def load_predicate_info(dataset_folder: str):
+    dpath = DATASET_DIR / dataset_folder / "params.pkl"
     with open(dpath, "rb") as f:
         params = pickle.load(f)
     if isinstance(params, dict) and "predicates" in params:
@@ -74,9 +74,9 @@ def _ensure_classes_fol():
     sys.modules["classes_fol"] = mod
 
 
-def load_interpretation(project_root: Path, dataset_folder: str):
+def load_interpretation(dataset_folder: str):
     _ensure_classes_fol()
-    apath = project_root / "dataset" / dataset_folder / "act_world.pkl"
+    apath = DATASET_DIR / dataset_folder / "act_world.pkl"
     with open(apath, "rb") as f:
         act_world = pickle.load(f)
     extension = {}
@@ -163,8 +163,7 @@ def main():
     ap.add_argument("--output", type=str, default="predicate_embeddings.png")
     args = ap.parse_args()
 
-    project_root = Path(__file__).resolve().parent
-    model_dir = project_root / "model" / args.model_dir
+    model_dir = MODEL_DIR / args.model_dir
 
     run_params = load_run_params(model_dir)
 
@@ -173,7 +172,7 @@ def main():
     vocab_size = len(vocab)
     pad_id = tok_to_id[PAD_TOKEN]
 
-    predicates = load_predicate_info(project_root, run_params["dataset_folder"])
+    predicates = load_predicate_info(run_params["dataset_folder"])
     pred_names = [name for name, arity in predicates]
     pred_arities = {name: arity for name, arity in predicates}
 
@@ -220,7 +219,7 @@ def main():
     print(f"saved t-SNE plot to {args.output}")
 
     # --- the actual experiment: overlap vs. embedding similarity, per arity ---
-    extension = load_interpretation(project_root, run_params["dataset_folder"])
+    extension = load_interpretation(run_params["dataset_folder"])
     rows_by_arity = same_arity_pairs(pred_names, pred_arities, pred_vecs, extension)
 
     all_csv_rows = []

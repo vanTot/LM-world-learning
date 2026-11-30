@@ -8,7 +8,7 @@ import os
 from torch.utils.data import WeightedRandomSampler
 import matplotlib.pyplot as plt
 import random
-from common import vocab_letters, MODEL_PARAM_KEYS, CLS_TOKEN, PAD_TOKEN, MASK_TOKEN, TOKENIZATIONS, tokenize, build_vocab
+from common import DATASET_DIR, MODEL_DIR, vocab_letters, MODEL_PARAM_KEYS, CLS_TOKEN, PAD_TOKEN, MASK_TOKEN, TOKENIZATIONS, tokenize, build_vocab
 
 number_pl = None
 cls = None
@@ -153,7 +153,7 @@ def main():
 
     global hidden, heads, layers, idx_t, dev_t, number_pl, cls, max_len, vocab, letters, tok_to_id, vocab_size, pad_id, mask_id, tokenization, tfg
 
-    folder = Path(__file__).resolve().parent / "dataset" / args.dataset_folder
+    folder = DATASET_DIR / args.dataset_folder
 
     cls = args.cls
     tokenization = args.tokenization
@@ -281,7 +281,6 @@ def main():
     dev_dataloader = fixed_dev_batches
     
     # folders to save the checkpoints
-    project_root = Path(__file__).resolve().parent
     suffix = ""
     if args.cls:
         suffix += "_cls"
@@ -296,7 +295,7 @@ def main():
     # Add logic to suffix
     suffix += f"_{logic}"
 
-    out_dir = (project_root/ "model"/ f"{args.batch_size}bs_{args.epochs}e_{args.hidden}hl_{args.heads}h_{args.layers}l{suffix}_seed{args.seed}_{args.dataset_folder}")
+    out_dir = (MODEL_DIR/ f"{args.batch_size}bs_{args.epochs}e_{args.hidden}hl_{args.heads}h_{args.layers}l{suffix}_seed{args.seed}_{args.dataset_folder}")
     out_dir.mkdir(parents=True, exist_ok=True)
 
     history = []

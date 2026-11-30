@@ -1,6 +1,6 @@
 from classes_fol import V, P, InterpretationFunc, Model, Formula, PredApp, Neg, Ex, Conj
 import argparse
-from common import fol_variables, fol_predicates
+from common import fol_variables, fol_predicates, DATASET_DIR
 import random
 import itertools
 import pickle
@@ -273,8 +273,7 @@ def main():
         probs.append(false_count / len(alt_worlds))
 
     #save everything to disk
-    project_root = Path(__file__).resolve().parent
-    out_dir = project_root / "dataset" / args.folder_name
+    out_dir = DATASET_DIR / args.folder_name
     out_dir.mkdir(parents=True, exist_ok=True)
 
     with open(out_dir / "train.pkl", "wb") as f:

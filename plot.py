@@ -12,6 +12,8 @@ import numpy as np
 import matplotlib.pyplot as plt
 from sklearn.manifold import TSNE
 
+from common import PLOTS_DIR
+
 
 def load_reps(path):
     with open(path, "rb") as f:
@@ -70,8 +72,7 @@ def main():
     plt.title(f"t-SNE of {rep_name} representations (true vs false)")
     plt.legend()
 
-    project_root = Path(__file__).resolve().parent
-    out_dir = project_root / "plots" / args.output
+    out_dir = PLOTS_DIR / args.output
     out_dir.mkdir(parents=True, exist_ok=True)
     true_stem = Path(args.true_reps).stem
     false_stem = Path(args.false_reps).stem

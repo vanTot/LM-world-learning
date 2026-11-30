@@ -3,6 +3,22 @@ import pickle
 import string
 from pathlib import Path
 
+# Folders (next to the scripts) where the datasets, models, representations, probing results and plots are saved.
+PROJECT_ROOT = Path(__file__).resolve().parent
+DATASET_DIR = PROJECT_ROOT / "dataset"
+MODEL_DIR = PROJECT_ROOT / "model"
+REPS_DIR = PROJECT_ROOT / "reps"
+PROBE_RESULTS_DIR = PROJECT_ROOT / "probe_results"
+PLOTS_DIR = PROJECT_ROOT / "plots"
+
+
+def reps_folder(model, epoch, rep_type, dataset_folder):
+    # folder of the representations (written by reps.py, read by probe.py) of the formulas of `dataset_folder`
+    # computed by `model` at `epoch` (rep_type: "mean" or "cls"); each file is named after a set of formulas
+    # (e.g. "dev_t", or "dev_t_0" for alternative world 0)
+    return REPS_DIR / model / str(epoch) / rep_type / dataset_folder
+
+
 # Fields of a model's params.pkl (written by training.py). params.pkl is a dict with these keys (plus "args",
 # all the command-line arguments of training.py); older versions stored a tuple of these values, in this order.
 MODEL_PARAM_KEYS = ("dataset_folder", "cls", "batch_size", "epochs", "hidden", "heads", "layers", "r_bias",

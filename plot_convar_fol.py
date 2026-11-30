@@ -13,13 +13,13 @@ import training as tr
 import tf_generation_fol as tfg
 from classes_fol import P
 from reps import infer_arch_from_state_dict
-from common import load_model_params, CLS_TOKEN, PAD_TOKEN, MASK_TOKEN, FOL_SYMBOLS
+from common import PROJECT_ROOT, MODEL_DIR, DATASET_DIR, load_model_params, CLS_TOKEN, PAD_TOKEN, MASK_TOKEN, FOL_SYMBOLS
 from matplotlib.colors import BoundaryNorm, ListedColormap
 from matplotlib.patches import Patch
 
 
-def load_model_and_vocab(project_root, model_name, epoch, device):
-    model_folder = project_root / "model" / model_name
+def load_model_and_vocab(model_name, epoch, device):
+    model_folder = MODEL_DIR / model_name
     checkpoint = model_folder / f"epoch_{epoch}.pt"
 
     model_params = load_model_params(model_folder)
@@ -27,7 +27,7 @@ def load_model_and_vocab(project_root, model_name, epoch, device):
     hidden, heads, layers = model_params["hidden"], model_params["heads"], model_params["layers"]
     tokenization, logic = model_params["tokenization"], model_params["logic"]
 
-    t_folder = project_root / "dataset" / t_folder_name
+    t_folder = DATASET_DIR / t_folder_name
     t_params = pickle.load(open(t_folder / "params.pkl", "rb"))
 
     state_dict = torch.load(checkpoint, map_location=device)
@@ -145,11 +145,10 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print("device:", device)
 
-    project_root = Path(__file__).resolve().parent
-    r_folder = project_root / "dataset" / args.dataset_folder
+    r_folder = DATASET_DIR / args.dataset_folder
 
     model, vocab, tok_to_id, cls_model, max_len, t_folder, t_params = load_model_and_vocab(
-        project_root, args.model, args.epoch, device
+        args.model, args.epoch, device
     )
 
     r_params = pickle.load(open(r_folder / "params.pkl", "rb"))
@@ -275,7 +274,7 @@ def main():
     ax.set_xlabel("t-SNE 1")
     ax.set_ylabel("t-SNE 2")
 
-    out_path = Path(args.output) if args.output else project_root / f"{args.dataset_folder}_unique_var_tsne.png"
+    out_path = Path(args.output) if args.output else PROJECT_ROOT / f"{args.dataset_folder}_unique_var_tsne.png"
     fig.tight_layout()
     fig.savefig(out_path, dpi=150)
     print(f"Saved plot to {out_path}")

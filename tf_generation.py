@@ -1,5 +1,5 @@
 from classes import PLetter, Neg, Conj, InterpretationFunc, check_type
-from common import pl_letters
+from common import pl_letters, DATASET_DIR
 import random
 from pathlib import Path
 import argparse
@@ -251,8 +251,7 @@ def main():
     prob_av = sum(probs)/len(probs)
     print(prob_av)
 
-    project_root = Path(__file__).resolve().parent
-    out_dir = project_root/"dataset"/args.folder_name
+    out_dir = DATASET_DIR/args.folder_name
     out_dir.mkdir(parents=True, exist_ok=True)
 
     out_path1 = out_dir / "train.pkl"

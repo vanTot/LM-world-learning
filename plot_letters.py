@@ -10,7 +10,7 @@ from sklearn.manifold import TSNE
 
 import tf_generation as tfg
 import common
-from common import load_model_params, check_saved_vocab, tokenize, BIGRAM2_FILLER
+from common import MODEL_DIR, DATASET_DIR, PLOTS_DIR, load_model_params, check_saved_vocab, tokenize, BIGRAM2_FILLER
 
 def build_vocab(number_pl, use_cls, tokenization="bigram"):
     # the vocab training.py builds for a PL model
@@ -83,8 +83,7 @@ def main():
                               "were actually produced during tokenization)")
     args = parser.parse_args()
 
-    project_root = Path(__file__).resolve().parent
-    model_folder = project_root / "model" / args.model
+    model_folder = MODEL_DIR / args.model
     checkpoint = model_folder / f"epoch_{args.epoch}.pt"
 
     model_params = load_model_params(model_folder)
@@ -94,7 +93,7 @@ def main():
         raise ValueError(f"plot_letters.py only supports bigram/bigram2 models (this model: {tokenization!r}).")
 
     dataset_folder = args.dataset_folder or dataset_folder_trained_on
-    ds_folder_path = project_root / "dataset" / dataset_folder
+    ds_folder_path = DATASET_DIR / dataset_folder
     ds_params_path = ds_folder_path / "params.pkl"
     number_pl, min_depth, max_depth, corpus_size, prop_td, n_worlds = pickle.load(open(ds_params_path, "rb"))
 
@@ -161,7 +160,7 @@ def main():
               f"{args.model} (epoch {args.epoch}, {tokenization} tokenization)")
     plt.legend(bbox_to_anchor=(1.02, 1), fontsize=7, ncol=1)
 
-    out_dir = project_root / "plots"
+    out_dir = PLOTS_DIR
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"{args.model}_epoch{args.epoch}_tsne_letters.png"
 

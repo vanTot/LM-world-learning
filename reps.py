@@ -6,7 +6,7 @@ import torch
 from torch.utils.data import DataLoader
 import training as tr
 import common
-from common import load_model_params, check_saved_vocab, PAD_TOKEN, MASK_TOKEN
+from common import MODEL_DIR, DATASET_DIR, reps_folder, load_model_params, check_saved_vocab, PAD_TOKEN, MASK_TOKEN
 
 
 def infer_arch_from_state_dict(state_dict):
@@ -39,8 +39,7 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print("device:", device)
 
-    project_root = Path(__file__).resolve().parent
-    model_folder = project_root / "model" / args.model
+    model_folder = MODEL_DIR / args.model
     checkpoint = model_folder / f"epoch_{args.epoch}.pt"
 
     model_params = load_model_params(model_folder)
@@ -55,10 +54,10 @@ def main():
         import tf_generation_fol as tfg
         from classes_fol import P
 
-    t_folder = project_root / "dataset" / t_folder_name  # folder of the dataset the model was trained in
+    t_folder = DATASET_DIR / t_folder_name  # folder of the dataset the model was trained in
 
     dataset_folder = args.dataset_folder if args.dataset_folder is not None else t_folder_name
-    r_folder = project_root / "dataset" / dataset_folder  # folder of dataset that will be represented
+    r_folder = DATASET_DIR / dataset_folder  # folder of dataset that will be represented
 
     # reload the world/params the corpus (and hence vocab) was built with
     act_world = pickle.load(open(r_folder / "act_world.pkl", "rb"))
@@ -206,7 +205,7 @@ def main():
 
     suffix = f"_{args.alt_world}" if args.alt_world is not None else ""
 
-    out_path = project_root / "reps" / args.model / args.epoch / "mean" / dataset_folder / f"{args.dataset_name}{suffix}"
+    out_path = reps_folder(args.model, args.epoch, "mean", dataset_folder) / f"{args.dataset_name}{suffix}"
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -217,7 +216,7 @@ def main():
 
     if use_cls:
         cls_reps = np.concatenate(cls_reps, axis=0)
-        cls_path = project_root / "reps" / args.model / args.epoch / "cls" / dataset_folder / f"{args.dataset_name}{suffix}"
+        cls_path = reps_folder(args.model, args.epoch, "cls", dataset_folder) / f"{args.dataset_name}{suffix}"
         cls_path.parent.mkdir(parents=True, exist_ok=True)
         with open(cls_path, "wb") as f:
             pickle.dump({"indexes": idx_list, "type": "cls", "reps": cls_reps}, f)
