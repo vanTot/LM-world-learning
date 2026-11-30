@@ -21,10 +21,14 @@ nact_list = [] # sorted list of letters NOT in act_world
 Tc,Fc,Ts,Fs = {}, {}, {}, {}
 true_cache, false_cache = {}, {}
 
+def n_true_letters(number_pl, prop_tf):
+  # number of true letters in each world (the epsilon avoids e.g. int(100 * 0.29) == 28)
+  return int(number_pl * prop_tf + 1e-9)
+
 def valuation(number_pl,prop_tf):
   # this function randomly assigns T/F to the desired number of propositional letters (number_pl) following the desired proportion of T/F (prop_t),
   # and returns the set of all true atomic formulas and the set of all false atomic formulas
-  true = random.sample(letters,k=int(number_pl*prop_tf))
+  true = random.sample(letters,k=n_true_letters(number_pl,prop_tf))
   return set(true), set(letters)-set(true)
 
 def true(i,d):
@@ -198,7 +202,7 @@ def main():
     letters = list(string.ascii_lowercase)[:number_pl]
     print(letters)
 
-    k = int(number_pl * prop_tf)
+    k = n_true_letters(number_pl, prop_tf)
     assert n_worlds <= comb(number_pl, k), "n_worlds exceeds distinct valuations possible"
 
     alt_worlds = set()

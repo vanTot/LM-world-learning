@@ -112,7 +112,8 @@ def generate_worlds(predicates, domain, n_worlds, prop_tf):
         for pred in predicates:
             arity = pred.arity
             total_tuples = len(domain) ** arity
-            n_true = random.randint(2,int(total_tuples * prop_tf)) if prop_spread else int(total_tuples * prop_tf)
+            max_true = int(total_tuples * prop_tf + 1e-9) # (the epsilon avoids e.g. int(100 * 0.29) == 28)
+            n_true = random.randint(2, max_true) if prop_spread else max_true
             sampled_indices = random.sample(range(total_tuples), n_true)
             true_tuples = frozenset(_index_to_tuple(i, domain, arity) for i in sampled_indices)
 
