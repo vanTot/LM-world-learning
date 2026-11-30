@@ -332,8 +332,7 @@ def main():
         total_loss = 0.0
         n_batches = 0
         for batch_input_ids, batch_attention_mask, batch_idx in dataloader:
-            batch_size = len(batch_idx)
-            total_seen += batch_size
+            total_seen += len(batch_idx)  # (do not overwrite `batch_size`: it is saved in params.pkl below)
             seen.update(batch_idx.tolist())
 
             batch_input_ids = batch_input_ids.to(device)
