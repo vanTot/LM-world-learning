@@ -382,6 +382,10 @@ def main():
 
     with open(out_dir / "vocab.pkl", "wb") as f:
         pickle.dump(vocab, f)
+
+    # training history and best epoch (by dev loss), e.g. for `--epoch best` in plot_preds_fol.py
+    with open(out_dir / "history.pkl", "wb") as f:
+        pickle.dump({"history": history, "best_epoch": best_epoch, "best_dev_loss": best_dev_loss}, f)
         
     # plot losses
     epochs_plot = [h[0]+1 for h in history]

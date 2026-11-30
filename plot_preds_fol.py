@@ -17,10 +17,19 @@ import training as T
 
 def find_checkpoint(model_dir: Path, epoch):
     if epoch == "best":
+        # training.py saves a checkpoint at every epoch (including the `patience` epochs after the best
+        # one), so the last checkpoint is not the best one; the best epoch is recorded in history.pkl.
+        history_path = model_dir / "history.pkl"
+        if history_path.exists():
+            with open(history_path, "rb") as f:
+                best_epoch = pickle.load(f)["best_epoch"]
+            return find_checkpoint(model_dir, best_epoch)
         ckpts = sorted(model_dir.glob("epoch_*.pt"),
                         key=lambda p: int(p.stem.split("_")[1]))
         if not ckpts:
             raise FileNotFoundError(f"No checkpoints found in {model_dir}")
+        print(f"WARNING: {history_path} not found (model trained with an older training.py); "
+              f"using the LAST checkpoint ({ckpts[-1].name}), which may not be the best one.")
         return ckpts[-1]
     ckpt = model_dir / f"epoch_{epoch}.pt"
     if not ckpt.exists():
@@ -153,7 +162,7 @@ def reduce_to_2d(vectors: np.ndarray):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model_dir", type=str, required=True)
-    ap.add_argument("--epoch", default="best")
+    ap.add_argument("--epoch", default="best", help="epoch number, or 'best' (lowest dev loss)")
     ap.add_argument("--output", type=str, default="predicate_embeddings.png")
     args = ap.parse_args()
 
