@@ -24,7 +24,7 @@ def collect_var_names(formula):
 
 def make_fresh_name_getter(used_names, all_variable_names):
     # only draws from the generator's own alphabet (params['variables']),
-    # so every fresh name is already covered by s_dict / f_assignments
+    # so every fresh name is assigned a value when checking variants
     pool = iter(all_variable_names)
     def get_fresh():
         for name in pool:
@@ -110,6 +110,70 @@ def remove_one_ex_tagged(formula):
     else:
         raise TypeError(f"Unhandled formula type: {type(formula)}")
 
+def bound_positions(formula):
+    # Returns {Ex node: sorted list of character positions in str(formula)} where each list contains
+    # the position of the quantified variable right after "∃" and the positions of all the variable
+    # occurrences bound by *that* quantifier (and not by another quantifier using the same name,
+    # e.g. in a sibling conjunct or in a shadowing quantifier).
+    # Ex nodes have no __eq__, so the dict is keyed by object identity.
+    result = {}
+
+    def visit(f, env, offset):
+        # env: variable name -> Ex node currently binding it; offset: position of str(f) in the full string
+        if isinstance(f, PredApp):
+            pos = offset + len(str(f._pred)) + 1  # after "P("
+            for arg in f._args:
+                if isinstance(arg, V) and arg._name in env:
+                    result[env[arg._name]].append(pos)
+                pos += len(str(arg)) + 1  # + ',' or ')'
+            return str(f)
+        elif isinstance(f, Neg):
+            sub = visit(f._phi, env, offset + 2)  # '(¬'
+            return f'(¬{sub})'
+        elif isinstance(f, Ex):
+            result[f] = [offset + 2]  # '(∃' then the variable
+            prefix = f'(∃{f._v}'
+            sub = visit(f._phi, {**env, f._v._name: f}, offset + len(prefix))
+            return prefix + sub + ')'
+        elif isinstance(f, Conj):
+            left = visit(f._phi, env, offset + 1)
+            right = visit(f._psi, env, offset + 1 + len(left) + 1)
+            return f'({left}∧{right})'
+        else:
+            raise TypeError(f"Unhandled formula type: {type(f)}")
+
+    s = visit(formula, {}, 0)
+    assert s == str(formula)
+    return {node: sorted(positions) for node, positions in result.items()}
+
+def unique_witness_positions(formula, model, variables):
+    # For a closed formula, returns the list of (char_idx, witness) such that removing one existential
+    # quantifier leaves a formula satisfied by exactly one domain element (the witness); the witness is
+    # attributed to the quantified variable (right after "∃") and to all the occurrences it binds.
+    # Character positions refer to str(formula) (the deduplicated formula has the same length since
+    # renaming only uses names from `variables`, which must all have the same length).
+    assert len({len(name) for name in variables}) <= 1, "variable names must all have the same length"
+    f = deduplicate_quantifiers(formula, variables)  # alpha-rename shadowing quantifiers (needed to remove one Ex safely)
+    variants, _, _ = remove_one_ex_tagged(f)
+    positions = bound_positions(f)
+
+    v_objs = [V(name) for name in variables]
+    results = []
+    for variant, removed_node in variants:
+        true_count = 0
+        witness = None
+        for i in sorted(model.domain):
+            # Only the removed variable is free in `variant`, so assigning every variable to i is enough.
+            if variant.check(model, VarAssignment({var: i for var in v_objs})):
+                true_count += 1
+                witness = i
+                if true_count > 1:
+                    break
+        if true_count == 1:
+            for char_idx in positions[removed_node]:
+                results.append((char_idx, witness))
+    return results
+
 def main():
     print("starting")
     parser = argparse.ArgumentParser()
@@ -129,8 +193,6 @@ def main():
     domain = params['domain']
     variables = params['variables']
     predicates_info = params['predicates']
-
-    v_objs = [V(i) for i in params['variables']]
 
     # Reconstruct predicate objects
     predicates = [P(name, arity) for name, arity in predicates_info]
@@ -153,19 +215,6 @@ def main():
           act_world, [])
 
     print("variables from params:", variables)
-    
-    global s_dict
-
-    #dict of dicts: every variable assignment
-    s_dict = {}
-
-    for i in domain:
-        s_dict[i] = {}
-        for var in v_objs:
-            s_dict[i][var]=i
-
-    #precompute VarAssignment objects once (s_dict never changes per idx/variant, so  dont rebuild these on every inner loop iteration)
-    f_assignments = {i: VarAssignment(s_dict[i]) for i in domain}
 
     import time
 
@@ -182,26 +231,7 @@ def main():
     for idx in dev_true_indices:
         total_processed += 1
 
-        f = form_le(idx, 0, [])
-        f = deduplicate_quantifiers(f, variables)  # <-- dedup pass, then filter
-        variants, full_str, binder_indices = remove_one_ex_tagged(f)
-        binder_lookup = dict(binder_indices)
-
-        unique_witness_results = []
-        for variant, removed_node in variants:
-            true_count = 0
-            witness = None
-            for i in domain:
-                if variant.check(model, VarAssignment(s_dict[i])):
-                    true_count += 1
-                    witness = i
-                    if true_count > 1:
-                        break
-            if true_count == 1:
-                char_idx = binder_lookup[removed_node]
-                indexes = [i for i, char in enumerate(f.__str__()) if char == f.__str__()[char_idx]]
-                for id in indexes:
-                    unique_witness_results.append((id, witness))
+        unique_witness_results = unique_witness_positions(form_le(idx, 0, []), model, variables)
 
         if unique_witness_results:
             filtered_dev.append((idx, unique_witness_results))
