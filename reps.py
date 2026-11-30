@@ -6,6 +6,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 import training as tr
+from common import load_model_params
 
 
 def infer_arch_from_state_dict(state_dict):
@@ -59,8 +60,10 @@ def main():
     model_folder = project_root / "model" / args.model
     checkpoint = model_folder / f"epoch_{args.epoch}.pt"
 
-    (t_folder_name, cls_model, bs, e, hidden, heads, layers, rb,
-     tokenization, logic) = pickle.load(open(model_folder / "params.pkl", "rb"))
+    model_params = load_model_params(model_folder)
+    t_folder_name, cls_model = model_params["dataset_folder"], model_params["cls"]
+    hidden, heads, layers = model_params["hidden"], model_params["heads"], model_params["layers"]
+    tokenization, logic = model_params["tokenization"], model_params["logic"]
 
     # pick the generator module that matches how this model was trained
     if logic == "pl":

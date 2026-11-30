@@ -13,6 +13,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import training as T
+from common import load_model_params
 
 
 def find_checkpoint(model_dir: Path, epoch):
@@ -38,11 +39,7 @@ def find_checkpoint(model_dir: Path, epoch):
 
 
 def load_run_params(model_dir: Path):
-    with open(model_dir / "params.pkl", "rb") as f:
-        params = pickle.load(f)
-    keys = ["dataset_folder", "cls", "batch_size", "epochs", "hidden",
-            "heads", "layers", "r_bias", "tokenization", "logic"]
-    return dict(zip(keys, params))
+    return load_model_params(model_dir)
 
 
 def load_vocab(model_dir: Path):

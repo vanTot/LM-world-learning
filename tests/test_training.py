@@ -50,11 +50,16 @@ class TestTraining(unittest.TestCase):
 
 @unittest.skipIf(torch is None, "torch not installed")
 class TestPlotHelpers(unittest.TestCase):
-    def test_tokenization_from_params(self):
-        from plot_letters import tokenization_from_params
-        self.assertEqual(tokenization_from_params(("ds", False, 128, 10, 128, 4, 2, False, "bigram2", "pl")), "bigram2")
-        self.assertEqual(tokenization_from_params(("ds", False, 128, 10, 128, 4, 2, False, "bigram2")), "bigram2")
-        self.assertEqual(tokenization_from_params(("ds", False, 128, 10, 128, 4, 2, False)), "bigram")
+    def test_model_params_formats(self):
+        from common import normalize_model_params, MODEL_PARAM_KEYS
+        values = ("ds", False, 128, 10, 128, 4, 2, False, "bigram2", "fol")
+        d = dict(zip(MODEL_PARAM_KEYS, values), args={"seed": 3})
+        self.assertIs(normalize_model_params(d), d)
+        self.assertEqual(normalize_model_params(values), dict(zip(MODEL_PARAM_KEYS, values)))
+        legacy9 = normalize_model_params(values[:9])
+        self.assertEqual((legacy9["tokenization"], legacy9["logic"]), ("bigram2", "pl"))
+        legacy8 = normalize_model_params(values[:8])
+        self.assertEqual((legacy8["tokenization"], legacy8["logic"], legacy8["layers"]), ("bigram", "pl", 2))
 
     def test_best_checkpoint(self):
         from plot_preds_fol import find_checkpoint

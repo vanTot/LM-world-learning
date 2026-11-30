@@ -13,6 +13,7 @@ import training as tr
 import tf_generation_fol as tfg
 from classes_fol import P
 from reps import infer_arch_from_state_dict
+from common import load_model_params
 from matplotlib.colors import BoundaryNorm, ListedColormap
 from matplotlib.patches import Patch
 
@@ -21,8 +22,10 @@ def load_model_and_vocab(project_root, model_name, epoch, device):
     model_folder = project_root / "model" / model_name
     checkpoint = model_folder / f"epoch_{epoch}.pt"
 
-    (t_folder_name, cls_model, bs, e, hidden, heads, layers, rb,
-     tokenization, logic) = pickle.load(open(model_folder / "params.pkl", "rb"))
+    model_params = load_model_params(model_folder)
+    t_folder_name, cls_model = model_params["dataset_folder"], model_params["cls"]
+    hidden, heads, layers = model_params["hidden"], model_params["heads"], model_params["layers"]
+    tokenization, logic = model_params["tokenization"], model_params["logic"]
 
     t_folder = project_root / "dataset" / t_folder_name
     t_params = pickle.load(open(t_folder / "params.pkl", "rb"))

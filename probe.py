@@ -9,6 +9,8 @@ import numpy as np
 import torch
 import torch.nn as nn
 
+from common import load_model_params
+
 FRACTIONS = [0.001, 0.002, 0.004, 0.008, 0.016, 0.032,
              0.0625, 0.125, 0.25, 0.5, 1.0]
 
@@ -195,7 +197,7 @@ def main():
 
     if args.dataset_folder is None:
             model_folder = project_root / "model" / args.model 
-            dataset_folder, *_ = pickle.load(open(model_folder / "params.pkl", "rb"))
+            dataset_folder = load_model_params(model_folder)["dataset_folder"]
     else:
         dataset_folder = args.dataset_folder
 

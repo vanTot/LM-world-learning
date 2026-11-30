@@ -10,15 +10,9 @@ import matplotlib.cm as cm
 from sklearn.manifold import TSNE
 
 import tf_generation as tfg
+from common import load_model_params
 
 BIGRAM2_FILLER = "_"  # must match training.py's BIGRAM2_FILLER
-
-
-def tokenization_from_params(params):
-    # params.pkl of a model: (dataset_folder, cls, batch_size, epochs, hidden, heads, layers, r_bias,
-    # tokenization, logic); older versions had no `logic` field, and even older ones no `tokenization`
-    # field (bigram only). The tokenization is NOT the last field when `logic` is present.
-    return params[8] if len(params) >= 9 else "bigram"
 
 
 def build_vocab(number_pl, use_cls, tokenization="bigram"):
@@ -114,9 +108,9 @@ def main():
     model_folder = project_root / "model" / args.model
     checkpoint = model_folder / f"epoch_{args.epoch}.pt"
 
-    params = pickle.load(open(model_folder / "params.pkl", "rb"))
-    dataset_folder_trained_on, cls_model = params[0], params[1]
-    tokenization = tokenization_from_params(params)
+    model_params = load_model_params(model_folder)
+    dataset_folder_trained_on, cls_model = model_params["dataset_folder"], model_params["cls"]
+    tokenization = model_params["tokenization"]
 
     dataset_folder = args.dataset_folder or dataset_folder_trained_on
     ds_folder_path = project_root / "dataset" / dataset_folder
