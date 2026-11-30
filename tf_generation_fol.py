@@ -101,7 +101,7 @@ def _index_to_tuple(idx, domain, arity):
         digits.append(domain[r])
     return tuple(reversed(digits))
 
-def generate_worlds(predicates, domain, n_worlds, prop_tf):
+def generate_worlds(predicates, domain, n_worlds, prop_tf, prop_spread=False):
     all_worlds = set()
     max_attempts = n_worlds * 10
     attempts = 0
@@ -113,7 +113,7 @@ def generate_worlds(predicates, domain, n_worlds, prop_tf):
             arity = pred.arity
             total_tuples = len(domain) ** arity
             max_true = int(total_tuples * prop_tf + 1e-9) # (the epsilon avoids e.g. int(100 * 0.29) == 28)
-            n_true = random.randint(2, max_true) if prop_spread else max_true
+            n_true = random.randint(min(2, max_true), max_true) if prop_spread else max_true
             sampled_indices = random.sample(range(total_tuples), n_true)
             true_tuples = frozenset(_index_to_tuple(i, domain, arity) for i in sampled_indices)
 
@@ -167,7 +167,7 @@ def main():
     parser.add_argument("--n_worlds", type=int, required=True)
     parser.add_argument("--folder_name", type=str, required=True)
     parser.add_argument("--prop_tf", type=float, default=0.5)
-    parser.add_argument('--prop_spread', action='store_true', default=False, help="predicates will pick BETWEEN 10 and prop_tf percent of the available tuples (varies by predicate)")
+    parser.add_argument('--prop_spread', action='store_true', default=False, help="each predicate's extension contains a random number of tuples between 2 and prop_tf * (number of tuples) (varies by predicate)")
     args = parser.parse_args()
 
     global number_id, number_vr, number_pr, min_depth, max_depth, corpus_size, n_worlds, min_arity, max_arity, domain, variables, predicates, p
@@ -193,7 +193,7 @@ def main():
     n_vars = len(v)
 
     # generate all worlds (actual + alternatives)
-    worlds_list = generate_worlds(p, domain, n_worlds, prop_tf=args.prop_tf)
+    worlds_list = generate_worlds(p, domain, n_worlds, prop_tf=args.prop_tf, prop_spread=prop_spread)
     act_world = worlds_list[0]
     alt_worlds = worlds_list[1:]
 
