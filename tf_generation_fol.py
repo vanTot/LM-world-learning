@@ -1,6 +1,6 @@
 from classes_fol import V, P, InterpretationFunc, Model, Formula, PredApp, Neg, Ex, Conj
 import argparse
-from common import fol_variables, fol_predicates, DATASET_DIR
+from common import fol_variables, fol_predicates, proportion_count, DATASET_DIR
 import random
 import itertools
 import pickle
@@ -112,7 +112,7 @@ def generate_worlds(predicates, domain, n_worlds, prop_tf, prop_spread=False):
         for pred in predicates:
             arity = pred.arity
             total_tuples = len(domain) ** arity
-            max_true = int(total_tuples * prop_tf + 1e-9) # (the epsilon avoids e.g. int(100 * 0.29) == 28)
+            max_true = proportion_count(total_tuples, prop_tf)
             n_true = random.randint(min(2, max_true), max_true) if prop_spread else max_true
             sampled_indices = random.sample(range(total_tuples), n_true)
             true_tuples = frozenset(_index_to_tuple(i, domain, arity) for i in sampled_indices)

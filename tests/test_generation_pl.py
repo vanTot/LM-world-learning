@@ -78,6 +78,17 @@ class TestPLEnumeration(unittest.TestCase):
         self.assertEqual(tfg.n_true_letters(7, 0.5), 3)
         self.assertEqual(tfg.n_true_letters(10, 0.5), 5)
 
+    def test_proportion_count(self):
+        from common import proportion_count
+        self.assertEqual(proportion_count(100, 0.29), 29)
+        self.assertEqual(proportion_count(9, 0.5), 4)
+        self.assertEqual(proportion_count(3, 0.4), 1)
+        # identical to the plain truncation whenever there is no floating-point error
+        for n in range(0, 200):
+            for p in (0.1, 0.25, 0.4, 0.5, 0.75):
+                exact = (n * round(p * 100)) // 100
+                self.assertEqual(proportion_count(n, p), exact, (n, p))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -93,6 +93,13 @@ def check_saved_vocab(model_folder, vocab):
             raise ValueError(f"The rebuilt vocabulary differs from the one saved at training time ({path}).")
 
 
+# ---------------------------------------------------------------- worlds
+def proportion_count(n, proportion):
+    # number of elements (rounded down) corresponding to `proportion` of `n` elements
+    # (the epsilon avoids floating-point truncation errors, e.g. int(100 * 0.29) == 28)
+    return int(n * proportion + 1e-9)
+
+
 # ---------------------------------------------------------------- alphabets
 def _alphabet(letters, n, what):
     if not 0 <= n <= len(letters):

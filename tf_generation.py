@@ -1,5 +1,5 @@
 from classes import PLetter, Neg, Conj, InterpretationFunc, check_type
-from common import pl_letters, DATASET_DIR
+from common import pl_letters, proportion_count, DATASET_DIR
 import random
 from pathlib import Path
 import argparse
@@ -22,8 +22,8 @@ Tc,Fc,Ts,Fs = {}, {}, {}, {}
 true_cache, false_cache = {}, {}
 
 def n_true_letters(number_pl, prop_tf):
-  # number of true letters in each world (the epsilon avoids e.g. int(100 * 0.29) == 28)
-  return int(number_pl * prop_tf + 1e-9)
+  # number of true letters in each world
+  return proportion_count(number_pl, prop_tf)
 
 def valuation(number_pl,prop_tf):
   # this function randomly assigns T/F to the desired number of propositional letters (number_pl) following the desired proportion of T/F (prop_t),
