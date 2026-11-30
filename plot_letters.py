@@ -10,34 +10,14 @@ import matplotlib.cm as cm
 from sklearn.manifold import TSNE
 
 import tf_generation as tfg
-from common import load_model_params
-
-BIGRAM2_FILLER = "_"  # must match training.py's BIGRAM2_FILLER
-
+import common
+from common import load_model_params, check_saved_vocab, tokenize, BIGRAM2_FILLER
 
 def build_vocab(number_pl, use_cls, tokenization="bigram"):
-    # mirrors training.py's bigram/bigram2 vocab construction
-    letters = list(string.ascii_lowercase)[:number_pl]
-    symbols = ["∧", "¬", "(", ")"]
-    alphabet = symbols + letters
-    vocab = (["[CLS]"] if use_cls else []) + ["[PAD]", "[MASK]"] + \
-            [c1 + c2 for c1 in alphabet for c2 in alphabet]
-    if tokenization == "bigram2":
-        vocab += [c + BIGRAM2_FILLER for c in alphabet]
+    # the vocab training.py builds for a PL model
+    vocab = common.build_vocab("pl", use_cls, tokenization, list(string.ascii_lowercase)[:number_pl])
     tok_to_id = {tok: i for i, tok in enumerate(vocab)}
     return vocab, tok_to_id
-
-
-def formula_tokens(s, tokenization):
-    # mirrors training.py's encode() chunking exactly (minus [CLS]/padding,
-    # which don't matter for just checking which tokens get produced)
-    if tokenization == "bigram2":
-        toks = [s[j:j + 2] for j in range(0, len(s), 2)]
-        if len(toks[-1]) == 1:
-            toks[-1] = toks[-1] + BIGRAM2_FILLER
-        return toks
-    else:  # "bigram" (overlapping)
-        return [s[j:j + 2] for j in range(len(s) - 1)]
 
 
 def tokens_used_in_corpus(dataset_folder_path, number_pl, max_depth, act_world, alt_worlds, tokenization):
@@ -60,7 +40,7 @@ def tokens_used_in_corpus(dataset_folder_path, number_pl, max_depth, act_world, 
         idx_list = pickle.load(open(fpath, "rb"))
         for i in idx_list:
             formula_str = str(tfg.true_le(i)) if is_true else str(tfg.false_le(i))
-            seen.update(formula_tokens(formula_str, tokenization))
+            seen.update(tokenize(formula_str, tokenization))  # (the tokens encode() produces, minus [CLS]/padding)
     return seen
 
 
@@ -111,6 +91,8 @@ def main():
     model_params = load_model_params(model_folder)
     dataset_folder_trained_on, cls_model = model_params["dataset_folder"], model_params["cls"]
     tokenization = model_params["tokenization"]
+    if tokenization not in ("bigram", "bigram2"):
+        raise ValueError(f"plot_letters.py only supports bigram/bigram2 models (this model: {tokenization!r}).")
 
     dataset_folder = args.dataset_folder or dataset_folder_trained_on
     ds_folder_path = project_root / "dataset" / dataset_folder
@@ -128,6 +110,7 @@ def main():
             f"table ({emb.shape[0]}). cls={cls_model} number_pl={number_pl} "
             f"tokenization={tokenization!r} - check these match how the model was trained."
         )
+    check_saved_vocab(model_folder, vocab)
 
     all_letters = list(string.ascii_lowercase)[:number_pl]
     letter_of = valid_bigrams(all_letters, tokenization)

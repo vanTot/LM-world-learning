@@ -6,7 +6,8 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 import training as tr
-from common import load_model_params
+import common
+from common import load_model_params, check_saved_vocab, PAD_TOKEN, MASK_TOKEN
 
 
 def infer_arch_from_state_dict(state_dict):
@@ -20,24 +21,12 @@ def build_vocab(logic, use_cls, tokenization="char",
     # builds the same vocab training.py would have built for this logic/tokenization
     if logic == "pl":
         letters = list(string.ascii_lowercase)[:number_pl]
-        symbols = ["∧", "¬", "(", ")"]
     else:
         pred_letters = list(string.ascii_uppercase)[:number_pr]
         var_letters = list(string.ascii_lowercase)[:number_vr]
         letters = pred_letters + var_letters
-        symbols = ["∃", "∧", "¬", "(", ")", ","]
 
-    alphabet = symbols + letters
-    if tokenization == "bigram":
-        vocab = (["[CLS]"] if use_cls else []) + ["[PAD]", "[MASK]"] + \
-                [c1 + c2 for c1 in alphabet for c2 in alphabet]
-    elif tokenization == "bigram2":
-        vocab = (["[CLS]"] if use_cls else []) + ["[PAD]", "[MASK]"] + \
-                [c1 + c2 for c1 in alphabet for c2 in alphabet] + \
-                [c + tr.BIGRAM2_FILLER for c in alphabet]
-    else:
-        vocab = (["[CLS]"] if use_cls else []) + ["[PAD]", "[MASK]"] + symbols + letters
-
+    vocab = common.build_vocab(logic, use_cls, tokenization, letters)
     tok_to_id = {tok: i for i, tok in enumerate(vocab)}
     return vocab, tok_to_id, letters
 
@@ -162,6 +151,7 @@ def main():
             f"Built vocab size ({len(vocab)}, use_cls={cls_model}) doesn't match the checkpoint's "
             f"vocab size ({vocab_size_ckpt})."
         )
+    check_saved_vocab(model_folder, vocab)
 
     print(f"logic={logic} model: hidden={hidden} layers={layers} max_len={max_len} "
           f"vocab_size={vocab_size_ckpt} cls_model={cls_model} heads={heads}")
@@ -173,8 +163,8 @@ def main():
     tr.layers = layers
     tr.vocab_size = vocab_size_ckpt
     tr.max_len = max_len
-    tr.pad_id = tok_to_id["[PAD]"]
-    tr.mask_id = tok_to_id["[MASK]"]
+    tr.pad_id = tok_to_id[PAD_TOKEN]
+    tr.mask_id = tok_to_id[MASK_TOKEN]
     tr.cls = cls_model
     tr.tok_to_id = tok_to_id
     tr.vocab = vocab

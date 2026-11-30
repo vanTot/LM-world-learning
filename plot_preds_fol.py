@@ -13,7 +13,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import training as T
-from common import load_model_params
+from common import load_model_params, PAD_TOKEN
 
 
 def find_checkpoint(model_dir: Path, epoch):
@@ -171,7 +171,7 @@ def main():
     vocab = load_vocab(model_dir)
     tok_to_id = {tok: i for i, tok in enumerate(vocab)}
     vocab_size = len(vocab)
-    pad_id = tok_to_id["[PAD]"]
+    pad_id = tok_to_id[PAD_TOKEN]
 
     predicates = load_predicate_info(project_root, run_params["dataset_folder"])
     pred_names = [name for name, arity in predicates]

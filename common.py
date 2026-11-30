@@ -25,3 +25,52 @@ def load_model_params(model_folder):
     # Returns the parameters of the model saved in `model_folder` (see MODEL_PARAM_KEYS) as a dict.
     with open(Path(model_folder) / "params.pkl", "rb") as f:
         return normalize_model_params(pickle.load(f))
+
+
+# ---------------------------------------------------------------- vocabulary and tokenization
+CLS_TOKEN, PAD_TOKEN, MASK_TOKEN = "[CLS]", "[PAD]", "[MASK]"
+# Non-letter characters of the formulas; they must match the __str__ methods of classes.py and classes_fol.py.
+PL_SYMBOLS = ["∧", "¬", "(", ")"]
+FOL_SYMBOLS = ["∃", "∧", "¬", "(", ")", ","]
+BIGRAM2_FILLER = "_"  # placeholder second char for the odd trailing character, bigram2 only
+TOKENIZATIONS = ("char", "bigram", "bigram2")
+
+
+def tokenize(formula, tokenization):
+    # Splits the string of a formula into tokens.
+    if tokenization == "bigram":  # overlapping pairs
+        return [formula[j:j + 2] for j in range(len(formula) - 1)]
+    elif tokenization == "bigram2":  # non-overlapping pairs
+        toks = [formula[j:j + 2] for j in range(0, len(formula), 2)]
+        if len(toks[-1]) == 1:  # odd length: pad the leftover char with the filler
+            toks[-1] = toks[-1] + BIGRAM2_FILLER
+        return toks
+    elif tokenization == "char":
+        return list(formula)
+    raise ValueError(f"unknown tokenization: {tokenization!r}")
+
+
+def build_vocab(logic, use_cls, tokenization, letters):
+    # Returns the vocabulary (list of tokens; a token's id is its index) of a model.
+    # letters: the predicate/variable or propositional letters of the formulas
+    symbols = PL_SYMBOLS if logic == "pl" else FOL_SYMBOLS
+    alphabet = symbols + list(letters)
+    vocab = ([CLS_TOKEN] if use_cls else []) + [PAD_TOKEN, MASK_TOKEN]
+    if tokenization == "char":
+        return vocab + alphabet
+    vocab += [c1 + c2 for c1 in alphabet for c2 in alphabet]
+    if tokenization == "bigram2":
+        vocab += [c + BIGRAM2_FILLER for c in alphabet]  # padded tokens for odd trailing chars
+    elif tokenization != "bigram":
+        raise ValueError(f"unknown tokenization: {tokenization!r}")
+    return vocab
+
+
+def check_saved_vocab(model_folder, vocab):
+    # If the model folder contains the vocabulary saved at training time, checks that `vocab` is identical.
+    path = Path(model_folder) / "vocab.pkl"
+    if path.exists():
+        with open(path, "rb") as f:
+            saved = pickle.load(f)
+        if saved != vocab:
+            raise ValueError(f"The rebuilt vocabulary differs from the one saved at training time ({path}).")

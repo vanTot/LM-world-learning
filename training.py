@@ -9,7 +9,7 @@ import os
 from torch.utils.data import WeightedRandomSampler
 import matplotlib.pyplot as plt
 import random
-from common import MODEL_PARAM_KEYS
+from common import MODEL_PARAM_KEYS, CLS_TOKEN, PAD_TOKEN, MASK_TOKEN, TOKENIZATIONS, tokenize, build_vocab
 
 number_pl = None
 cls = None
@@ -34,37 +34,21 @@ history = []
 best_dev_loss = None
 best_epoch = None
 
-# tokenization
-BIGRAM2_FILLER = "_"  # placeholder second char for the odd trailing character, bigram2 only
-
 # label of the positions ignored by the MLM loss (not masked, padding, [CLS]); PyTorch's conventional value
 IGNORE_INDEX = -100
 
 def encode(i, max_len, t=True):
     formula = str(tfg.true_le(i)) if t else str(tfg.false_le(i))
-    if tokenization == "bigram":
-        toks = [formula[j:j+2] for j in range(len(formula) - 1)]
-    elif tokenization == "bigram2":
-        toks = [formula[j:j+2] for j in range(0, len(formula), 2)]  # non-overlapping pairs
-        if len(toks[-1]) == 1:  # odd length: pad the leftover char with the filler
-            toks[-1] = toks[-1] + BIGRAM2_FILLER
-    else:
-        toks = list(formula)
-    ids = [tok_to_id[tok] for tok in toks]
+    ids = [tok_to_id[tok] for tok in tokenize(formula, tokenization)]
     if cls:
-        ids = [tok_to_id["[CLS]"]] + ids
+        ids = [tok_to_id[CLS_TOKEN]] + ids
     real_len = len(ids)
-    ids += [tok_to_id["[PAD]"]] * (max_len - real_len)
+    ids += [tok_to_id[PAD_TOKEN]] * (max_len - real_len)
     mask = [1]*real_len + [0]*(max_len - real_len)
     return ids, mask
 
 def seq_len(s):
-    if tokenization == "bigram":
-        return len(s) - 1
-    elif tokenization == "bigram2":
-        return -(-len(s) // 2)  # ceil(len(s) / 2)
-    else:
-        return len(s)
+    return len(tokenize(s, tokenization))
 
 # model
 class EncoderTransformer(nn.Module):
@@ -162,7 +146,7 @@ def main():
     parser.add_argument("--bias_power", type=float, default=1.0, help="exponent applied to prob() before it's used as a sampling weight (only when --r_bias is set); >1 sharpens the contrast between high- and low-informativity formulas, 1.0 = original behavior")
     parser.add_argument("--seed", type=int, default=0, help="seed for model init and sampling")
     parser.add_argument("--patience", type=int, default=5, help="stop after this many consecutive epochs with no dev loss improvement; halves lr on each bad epoch")
-    parser.add_argument("--tokenization", choices=["char","bigram","bigram2"], default="char") 
+    parser.add_argument("--tokenization", choices=TOKENIZATIONS, default="char") 
     args = parser.parse_args()
 
     torch.manual_seed(args.seed)
@@ -201,7 +185,6 @@ def main():
                   act_world_=act_world, alt_worlds_=alt_worlds)
         # Build alphabet for PL
         letters = list(string.ascii_lowercase)[:number_pl]
-        symbols = ["∧", "¬", "(", ")"]
     else:
         # FOL: params is a dictionary
         domain = params['domain']
@@ -228,7 +211,6 @@ def main():
         # Build alphabet for FOL
         pred_letters = list(string.ascii_uppercase[:number_pr])
         var_letters = list(string.ascii_lowercase[:number_vr])
-        symbols = ["∃", "∧", "¬", "(", ")", ","]
         letters = pred_letters + var_letters
         
         # We don't need number_pl for FOL, but keep it as None for compatibility
@@ -239,21 +221,9 @@ def main():
     dev_t = pickle.load(open(folder / "dev_t.pkl", "rb"))
     dev_f = pickle.load(open(folder / "dev_f.pkl", "rb"))
 
-    # build pieces for tokenization (using the appropriate alphabet)
-    alphabet = symbols + letters
-    if tokenization == "bigram":
-        vocab = (["[CLS]"] if cls else []) + ["[PAD]","[MASK]"] + [c1+c2 for c1 in alphabet for c2 in alphabet]
-    elif tokenization == "bigram2":
-        vocab = (["[CLS]"] if cls else []) + ["[PAD]","[MASK]"] + \
-                [c1+c2 for c1 in alphabet for c2 in alphabet] + \
-                [c + BIGRAM2_FILLER for c in alphabet]  # padded tokens for odd trailing chars
-    else:
-        # For char-level tokenization, use the appropriate symbols
-        if logic == 'pl':
-            vocab = (["[CLS]"] if cls else []) + ["[PAD]","[MASK]","∧","¬","(",")"] + letters
-        else:
-            vocab = (["[CLS]"] if cls else []) + ["[PAD]","[MASK]","∃","∧","¬","(",")",","] + letters
-    
+    # build the vocabulary (using the appropriate alphabet)
+    vocab = build_vocab(logic, cls, tokenization, letters)
+
     tok_to_id = {tok: i for i, tok in enumerate(vocab)}
     
     # Compute max_len (for FOL we need to handle the string conversion appropriately)
@@ -270,8 +240,8 @@ def main():
     if cls:
         max_len += 1
     vocab_size = len(vocab)
-    pad_id = tok_to_id["[PAD]"]
-    mask_id = tok_to_id["[MASK]"]
+    pad_id = tok_to_id[PAD_TOKEN]
+    mask_id = tok_to_id[MASK_TOKEN]
 
     # create model, optimizer and loss function
     global model, optimizer, loss_fn, dataloader, device, dataset, dev_dataset, dev_dataloader

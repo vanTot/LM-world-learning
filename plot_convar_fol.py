@@ -13,7 +13,7 @@ import training as tr
 import tf_generation_fol as tfg
 from classes_fol import P
 from reps import infer_arch_from_state_dict
-from common import load_model_params
+from common import load_model_params, CLS_TOKEN, PAD_TOKEN, MASK_TOKEN, FOL_SYMBOLS
 from matplotlib.colors import BoundaryNorm, ListedColormap
 from matplotlib.patches import Patch
 
@@ -36,8 +36,7 @@ def load_model_and_vocab(project_root, model_name, epoch, device):
     # load the exact vocab saved at training time
     vocab = pickle.load(open(model_folder / "vocab.pkl", "rb"))
     tok_to_id = {tok: i for i, tok in enumerate(vocab)}
-    letters = [t for t in vocab if t not in
-               ("[CLS]", "[PAD]", "[MASK]", "∃", "∧", "¬", "(", ")", ",")]
+    letters = [t for t in vocab if t not in [CLS_TOKEN, PAD_TOKEN, MASK_TOKEN] + FOL_SYMBOLS]
     if len(vocab) != vocab_size_ckpt:
         raise ValueError(
             f"Saved vocab size ({len(vocab)}) doesn't match checkpoint vocab size ({vocab_size_ckpt})."
@@ -50,8 +49,8 @@ def load_model_and_vocab(project_root, model_name, epoch, device):
     tr.layers = layers
     tr.vocab_size = vocab_size_ckpt
     tr.max_len = max_len
-    tr.pad_id = tok_to_id["[PAD]"]
-    tr.mask_id = tok_to_id["[MASK]"]
+    tr.pad_id = tok_to_id[PAD_TOKEN]
+    tr.mask_id = tok_to_id[MASK_TOKEN]
     tr.cls = cls_model
     tr.tok_to_id = tok_to_id
     tr.vocab = vocab
