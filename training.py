@@ -95,6 +95,12 @@ def mask_tokens(input_ids, attention_mask, mlm_prob=0.15):
 
 def train_step(input_ids, attention_mask):
     masked_input, labels = mask_tokens(input_ids, attention_mask)
+    if not (labels != -100).any():
+        # no token was masked (unlikely, but possible for a small batch of short formulas, e.g. the last
+        # batch of an epoch): the mean cross-entropy would be 0/0 = NaN (with zero gradients), which would
+        # make the epoch's train loss NaN, so skip this batch
+        # (in eval_loss, a NaN dev loss would also count as "no improvement", halving the lr)
+        return None
     _, logits = model(masked_input, attention_mask)
     loss = loss_fn(logits.view(-1, vocab_size), labels.view(-1))
     optimizer.zero_grad()
@@ -123,6 +129,8 @@ def eval_loss(dataloader):
     n_batches = 0
     with torch.no_grad():
         for batch_masked_input, batch_labels, batch_attention_mask in dataloader:
+            if not (batch_labels != -100).any():
+                continue  # nothing to predict in this batch (its loss would be NaN)
             batch_masked_input = batch_masked_input.to(device)
             batch_labels = batch_labels.to(device)
             batch_attention_mask = batch_attention_mask.to(device)
@@ -338,6 +346,8 @@ def main():
             batch_input_ids = batch_input_ids.to(device)
             batch_attention_mask = batch_attention_mask.to(device)
             loss = train_step(batch_input_ids, batch_attention_mask)
+            if loss is None:
+                continue
             total_loss += loss
             n_batches += 1
         train_loss = total_loss / n_batches
