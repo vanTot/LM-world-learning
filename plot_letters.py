@@ -12,9 +12,9 @@ import tf_generation as tfg
 import common
 from common import MODEL_DIR, DATASET_DIR, PLOTS_DIR, load_model_params, check_saved_vocab, tokenize, BIGRAM2_FILLER
 
-def build_vocab(number_pl, use_cls, tokenization="bigram"):
+def build_vocab(number_pl, use_cls, tokenization="bigram", arch="bert"):
     # the vocab training.py builds for a PL model
-    vocab = common.build_vocab("pl", use_cls, tokenization, common.pl_letters(number_pl))
+    vocab = common.build_vocab("pl", use_cls, tokenization, common.pl_letters(number_pl), arch=arch)
     tok_to_id = {tok: i for i, tok in enumerate(vocab)}
     return vocab, tok_to_id
 
@@ -97,7 +97,7 @@ def main():
     ds_params_path = ds_folder_path / "params.pkl"
     number_pl, min_depth, max_depth, corpus_size, prop_td, n_worlds = pickle.load(open(ds_params_path, "rb"))
 
-    vocab, tok_to_id = build_vocab(number_pl, cls_model, tokenization)
+    vocab, tok_to_id = build_vocab(number_pl, cls_model, tokenization, arch=model_params["arch"])
 
     state_dict = torch.load(checkpoint, map_location="cpu")
     emb = state_dict["tok_emb.weight"].numpy()  # (vocab_size, hidden)

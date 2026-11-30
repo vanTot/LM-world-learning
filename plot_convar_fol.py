@@ -13,7 +13,8 @@ import training as tr
 import tf_generation_fol as tfg
 from classes_fol import P
 from reps import infer_arch_from_state_dict
-from common import PROJECT_ROOT, MODEL_DIR, DATASET_DIR, load_model_params, CLS_TOKEN, PAD_TOKEN, MASK_TOKEN, FOL_SYMBOLS
+from common import (PROJECT_ROOT, MODEL_DIR, DATASET_DIR, load_model_params, n_prefix_tokens, CLS_TOKEN, PAD_TOKEN,
+                    MASK_TOKEN, BOS_TOKEN, EOS_TOKEN, FOL_SYMBOLS)
 from matplotlib.colors import BoundaryNorm, ListedColormap
 from matplotlib.patches import Patch
 
@@ -26,6 +27,7 @@ def load_model_and_vocab(model_name, epoch, device):
     t_folder_name, cls_model = model_params["dataset_folder"], model_params["cls"]
     hidden, heads, layers = model_params["hidden"], model_params["heads"], model_params["layers"]
     tokenization, logic = model_params["tokenization"], model_params["logic"]
+    arch = model_params["arch"]
 
     t_folder = DATASET_DIR / t_folder_name
     t_params = pickle.load(open(t_folder / "params.pkl", "rb"))
@@ -36,7 +38,7 @@ def load_model_and_vocab(model_name, epoch, device):
     # load the exact vocab saved at training time
     vocab = pickle.load(open(model_folder / "vocab.pkl", "rb"))
     tok_to_id = {tok: i for i, tok in enumerate(vocab)}
-    letters = [t for t in vocab if t not in [CLS_TOKEN, PAD_TOKEN, MASK_TOKEN] + FOL_SYMBOLS]
+    letters = [t for t in vocab if t not in [CLS_TOKEN, PAD_TOKEN, MASK_TOKEN, BOS_TOKEN, EOS_TOKEN] + FOL_SYMBOLS]
     if len(vocab) != vocab_size_ckpt:
         raise ValueError(
             f"Saved vocab size ({len(vocab)}) doesn't match checkpoint vocab size ({vocab_size_ckpt})."
@@ -50,7 +52,8 @@ def load_model_and_vocab(model_name, epoch, device):
     tr.vocab_size = vocab_size_ckpt
     tr.max_len = max_len
     tr.pad_id = tok_to_id[PAD_TOKEN]
-    tr.mask_id = tok_to_id[MASK_TOKEN]
+    tr.mask_id = tok_to_id.get(MASK_TOKEN)  # (None for GPT-style models)
+    tr.arch = arch  # (read by EncoderTransformer: causal attention for GPT-style models)
     tr.cls = cls_model
     tr.tok_to_id = tok_to_id
     tr.vocab = vocab
@@ -63,7 +66,7 @@ def load_model_and_vocab(model_name, epoch, device):
     model = model.to(device)
     model.eval()
 
-    return model, vocab, tok_to_id, cls_model, max_len, t_folder, t_params
+    return model, vocab, tok_to_id, n_prefix_tokens(arch, cls_model), arch, max_len, t_folder, t_params
 
 
 def setup_tfg(r_folder, r_params, active_world, alt_worlds):
@@ -79,9 +82,10 @@ def setup_tfg(r_folder, r_params, active_world, alt_worlds):
               act_world_=active_world, alt_worlds_=alt_worlds)
 
 
-def extract_records(model, dataloader, idx_list, positions_by_idx, cls_model, vocab, device, form_le=None):
+def extract_records(model, dataloader, idx_list, positions_by_idx, n_prefix, vocab, device, form_le=None):
+    # n_prefix: number of special tokens ([CLS] or [BOS]) before the tokens of the formula
     records = []
-    cls_offset = 1 if cls_model else 0
+    prefix_offset = n_prefix
     global_i = 0
 
     with torch.no_grad():
@@ -100,7 +104,7 @@ def extract_records(model, dataloader, idx_list, positions_by_idx, cls_model, vo
 
                 for char_idx, val in results:
                     var_name = formula_str[char_idx] if formula_str is not None else None
-                    token_idx = char_idx + cls_offset
+                    token_idx = char_idx + prefix_offset
 
                     tok_id = batch_input_ids[i, token_idx].item()
                     actual_char = vocab[tok_id]
@@ -109,7 +113,7 @@ def extract_records(model, dataloader, idx_list, positions_by_idx, cls_model, vo
                         raise AssertionError(
                             f"Token alignment mismatch for idx={idx}, var={var_name!r}: "
                             f"expected char {var_name!r} at token_idx={token_idx} "
-                            f"(position={char_idx}, cls_offset={cls_offset}), "
+                            f"(position={char_idx}, prefix_offset={prefix_offset}), "
                             f"but found token decodes to {actual_char!r}.\n"
                             f"This means the char-position -> token-index assumption doesn't "
                             f"hold for this model's encode(); inspect training.py's encode() "
@@ -147,7 +151,7 @@ def main():
 
     r_folder = DATASET_DIR / args.dataset_folder
 
-    model, vocab, tok_to_id, cls_model, max_len, t_folder, t_params = load_model_and_vocab(
+    model, vocab, tok_to_id, n_prefix, arch, max_len, t_folder, t_params = load_model_and_vocab(
         args.model, args.epoch, device
     )
 
@@ -195,7 +199,10 @@ def main():
     dataloader = DataLoader(dataset, batch_size=128, shuffle=False)
 
     from tf_generation_fol import form_le
-    records = extract_records(model, dataloader, idx_list, positions_by_idx, cls_model, vocab, device, form_le=form_le)
+    if arch == "gpt":
+        print("NOTE: GPT-style model: the vector at a position only depends on the tokens before it (included), "
+              "so it cannot depend on what follows a variable (e.g. the body of the formula that determines a witness).")
+    records = extract_records(model, dataloader, idx_list, positions_by_idx, n_prefix, vocab, device, form_le=form_le)
     print(f"Extracted {len(records)} unique-variable contextual representations "
           f"from {len(idx_list)} formulas.")
     

@@ -145,6 +145,7 @@ def build_model(run_params, vocab_size, max_len, pad_id):
     T.vocab_size = vocab_size
     T.max_len = max_len
     T.pad_id = pad_id
+    T.arch = run_params["arch"]  # (only the static embeddings are used here, but rebuild the model faithfully)
     model = T.EncoderTransformer()
     return model
 
