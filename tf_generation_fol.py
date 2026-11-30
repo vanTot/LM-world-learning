@@ -121,6 +121,9 @@ def generate_worlds(predicates, domain, n_worlds, prop_tf, prop_spread=False):
 
         all_worlds.add(frozenset(world_items))
 
+    if len(all_worlds) < n_worlds:
+        print(f"WARNING: only {len(all_worlds)} distinct worlds generated after {attempts} attempts "
+              f"(n_worlds = {n_worlds} requested).")
     return list(all_worlds)
 
 def setup(domain_, variables_, predicates_, min_arity_, max_arity_, min_depth_, max_depth_, act_world_, alt_worlds_):
@@ -194,6 +197,8 @@ def main():
 
     # generate all worlds (actual + alternatives)
     worlds_list = generate_worlds(p, domain, n_worlds, prop_tf=args.prop_tf, prop_spread=prop_spread)
+    if len(worlds_list) < 2:
+        raise RuntimeError("At least two distinct worlds (the actual one and an alternative one) are needed.")
     act_world = worlds_list[0]
     alt_worlds = worlds_list[1:]
 
