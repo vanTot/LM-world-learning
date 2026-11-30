@@ -92,6 +92,25 @@ class TestFOLEnumeration(unittest.TestCase):
         for w in worlds:
             self.assertEqual({pred: len(t) for pred, t in w}, {P("A", 1): 2, P("B", 2): 8})
 
+    def test_load_worlds(self):
+        import pickle, tempfile
+        from pathlib import Path
+        random.seed(0)
+        preds = [P("A", 1), P("B", 2)]
+        worlds = tff.generate_worlds(preds, list(range(4)), 4, 0.5)
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            pickle.dump({"domain": list(range(4)), "predicates": [("A", 1), ("B", 2)]}, open(d / "params.pkl", "wb"))
+            pickle.dump(worlds[0], open(d / "act_world.pkl", "wb"))
+            pickle.dump(worlds[1:], open(d / "alt_worlds.pkl", "wb"))
+            for k in range(4):
+                domain, p, act, alt = tff.load_worlds(d, k, 4, 2, 1, 2)
+                self.assertEqual((domain, p, act), (list(range(4)), preds, worlds[k]))
+                self.assertEqual(alt, [w for i, w in enumerate(worlds) if i != k])  # same order
+            for bad in ((4, 4, 2, 1, 2), (0, 5, 2, 1, 2), (0, 4, 3, 1, 2), (0, 4, 2, 1, 1)):
+                with self.assertRaises(ValueError):
+                    tff.load_worlds(d, *bad)
+
 
 if __name__ == "__main__":
     unittest.main()

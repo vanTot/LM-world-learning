@@ -126,6 +126,30 @@ def generate_worlds(predicates, domain, n_worlds, prop_tf, prop_spread=False):
               f"(n_worlds = {n_worlds} requested).")
     return list(all_worlds)
 
+def load_worlds(folder, world, number_id, number_pr, min_arity, max_arity):
+    # Returns (domain, predicates, act_world, alt_worlds) reusing the domain, the predicates (with their arities)
+    # and the worlds of the dataset saved in `folder`, with its world number `world` (0: the dataset's actual world,
+    # i: its alternative world i-1) as the actual world and the others, in order, as the alternative worlds.
+    # Datasets generated this way from the same dataset only differ by which world is the actual one.
+    folder = Path(folder)
+    with open(folder / "params.pkl", "rb") as f:
+        src = pickle.load(f)
+    with open(folder / "act_world.pkl", "rb") as f:
+        worlds = [pickle.load(f)]
+    with open(folder / "alt_worlds.pkl", "rb") as f:
+        worlds += list(pickle.load(f))
+    domain = list(src['domain'])
+    predicates = [P(name, arity) for name, arity in src['predicates']]
+    if (number_id, number_pr) != (len(domain), len(predicates)):
+        raise ValueError(f"{folder} has {len(domain)} individuals and {len(predicates)} predicates "
+                         f"(--number_id {number_id} and --number_pr {number_pr} given).")
+    if not all(min_arity <= pr.arity <= max_arity for pr in predicates):
+        raise ValueError(f"The arities of the predicates of {folder} are not between --min_arity {min_arity} "
+                         f"and --max_arity {max_arity}.")
+    if not 0 <= world < len(worlds):
+        raise ValueError(f"--world must be between 0 and {len(worlds) - 1} ({folder} has {len(worlds)} worlds).")
+    return domain, predicates, worlds[world], worlds[:world] + worlds[world + 1:]
+
 def setup(domain_, variables_, predicates_, min_arity_, max_arity_, min_depth_, max_depth_, act_world_, alt_worlds_):
     global domain, variables, p, v, n_vars, min_depth, max_depth, act_world, alt_worlds, C, S, cache
 
@@ -171,6 +195,12 @@ def main():
     parser.add_argument("--folder_name", type=str, required=True)
     parser.add_argument("--prop_tf", type=float, default=0.5)
     parser.add_argument('--prop_spread', action='store_true', default=False, help="each predicate's extension contains a random number of tuples between 2 and prop_tf * (number of tuples) (varies by predicate)")
+    parser.add_argument("--worlds_from", type=str, default=None,
+                        help="name of the folder of an existing dataset whose domain, predicates and worlds are reused "
+                             "instead of generating new ones (--n_worlds, --prop_tf and --prop_spread are then ignored)")
+    parser.add_argument("--world", type=int, default=None,
+                        help="with --worlds_from: the world of that dataset used as the actual world "
+                             "(0: its actual world, i: its alternative world i-1); the others are the alternative worlds")
     args = parser.parse_args()
 
     global number_id, number_vr, number_pr, min_depth, max_depth, corpus_size, n_worlds, min_arity, max_arity, domain, variables, predicates, p
@@ -187,20 +217,29 @@ def main():
     max_arity = args.max_arity
     prop_spread = args.prop_spread
 
+    if (args.world is None) != (args.worlds_from is None):
+        parser.error("--worlds_from and --world must be given together")
+
     # define domain, variables, predicates (shared between worlds)
-    domain = list(range(number_id))
     variables = fol_variables(number_vr)
-    predicates = fol_predicates(number_pr)
-    p = pred_generator(predicates, min_arity, max_arity)
     v = [V(name) for name in variables]
     n_vars = len(v)
+    if args.worlds_from is not None:
+        domain, p, act_world, alt_worlds = load_worlds(DATASET_DIR / args.worlds_from, args.world, number_id,
+                                                       number_pr, min_arity, max_arity)
+        if len(alt_worlds) == 0:
+            raise RuntimeError("At least two distinct worlds (the actual one and an alternative one) are needed.")
+    else:
+        domain = list(range(number_id))
+        predicates = fol_predicates(number_pr)
+        p = pred_generator(predicates, min_arity, max_arity)
 
-    # generate all worlds (actual + alternatives)
-    worlds_list = generate_worlds(p, domain, n_worlds, prop_tf=args.prop_tf, prop_spread=prop_spread)
-    if len(worlds_list) < 2:
-        raise RuntimeError("At least two distinct worlds (the actual one and an alternative one) are needed.")
-    act_world = worlds_list[0]
-    alt_worlds = worlds_list[1:]
+        # generate all worlds (actual + alternatives)
+        worlds_list = generate_worlds(p, domain, n_worlds, prop_tf=args.prop_tf, prop_spread=prop_spread)
+        if len(worlds_list) < 2:
+            raise RuntimeError("At least two distinct worlds (the actual one and an alternative one) are needed.")
+        act_world = worlds_list[0]
+        alt_worlds = worlds_list[1:]
 
     # initialise tables and cache via setup()
     setup(domain, variables, p, min_arity, max_arity,
@@ -302,7 +341,7 @@ def main():
         'min_depth': min_depth,
         'max_depth': max_depth,
         'corpus_size': corpus_size,
-        'n_worlds': n_worlds,
+        'n_worlds': n_worlds if args.worlds_from is None else 1 + len(alt_worlds),  # (requested / reused)
         'args': vars(args) # keep all original CLI args for reference
     }
     with open(out_dir / "params.pkl", "wb") as f:
