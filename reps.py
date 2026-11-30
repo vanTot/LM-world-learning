@@ -111,6 +111,17 @@ def main():
         number_pl = None
         predicates = [P(name, arity) for name, arity in predicates_info]
 
+    if args.alt_world is not None and logic != "pl":
+        # In PL, the index -> formula mapping depends on the world given to setup() (and all the worlds have
+        # the same number of true letters, so the same indices are valid in every world): dev_t/dev_f indices
+        # decoded with an alternative world are formulas true/false in that world.
+        # In FOL, form_le() enumerates closed formulas independently of any world, so the same indices would
+        # give back exactly the same formulas, labelled by their truth in the ACTUAL world, and probe.py's
+        # task 2 would silently be identical to task 1.
+        raise NotImplementedError(
+            "--alt_world is not supported for FOL: dev_t/dev_f indices denote the same formulas in every "
+            "world (their true/false split is relative to the actual world).")
+
     if args.alt_world is None:
         active_world = act_world
     else:
