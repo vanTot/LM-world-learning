@@ -6,7 +6,7 @@ import torch
 from torch.utils.data import DataLoader
 import training as tr
 import common
-from common import MODEL_DIR, DATASET_DIR, reps_folder, load_model_params, check_saved_vocab, PAD_TOKEN, MASK_TOKEN
+from common import MODEL_DIR, DATASET_DIR, reps_folder, load_model_params, check_saved_vocab, n_prefix_tokens, PAD_TOKEN, MASK_TOKEN
 
 
 def infer_arch_from_state_dict(state_dict):
@@ -16,11 +16,11 @@ def infer_arch_from_state_dict(state_dict):
 
 
 def build_vocab(logic, use_cls, tokenization="char",
-                 number_pl=None, number_pr=None, number_vr=None):
+                 number_pl=None, number_pr=None, number_vr=None, arch="bert"):
     # builds the same vocab training.py would have built for this logic/tokenization
     letters = common.vocab_letters(logic, number_pl=number_pl, number_pr=number_pr, number_vr=number_vr)
 
-    vocab = common.build_vocab(logic, use_cls, tokenization, letters)
+    vocab = common.build_vocab(logic, use_cls, tokenization, letters, arch=arch)
     tok_to_id = {tok: i for i, tok in enumerate(vocab)}
     return vocab, tok_to_id, letters
 
@@ -31,7 +31,9 @@ def main():
     parser.add_argument("--epoch", help="epoch that will be used")
     parser.add_argument("--dataset_name", help="dataset to get the reps from (e.g. dev_t, dev_f, train)")
     parser.add_argument("--dataset_folder", default=None, help="folder the dataset that will be represented is located on")
-    parser.add_argument("--cls", action="store_true", help="get cls reps")
+    parser.add_argument("--cls", action="store_true", help="also get cls reps (BERT-style models trained with --cls)")
+    parser.add_argument("--last", action="store_true", help="also get the reps of the last position (the [EOS] token "
+                        "for GPT-style models, which has seen the whole formula; the last token of the formula for BERT-style models)")
     parser.add_argument("--alt_world", type=int, default=None)
     args = parser.parse_args()
     # TODO: TROCAR --CLS POR TYPE (E MUDAR DAQ PRA FRENTE)
@@ -46,6 +48,7 @@ def main():
     t_folder_name, cls_model = model_params["dataset_folder"], model_params["cls"]
     hidden, heads, layers = model_params["hidden"], model_params["heads"], model_params["layers"]
     tokenization, logic = model_params["tokenization"], model_params["logic"]
+    arch = model_params["arch"]
 
     # pick the generator module that matches how this model was trained
     if logic == "pl":
@@ -132,11 +135,12 @@ def main():
     use_cls = args.cls
 
     if use_cls and not cls_model:
-        raise ValueError("Requested --cls output, but this model wasn't trained with a CLS token.")
+        raise ValueError("Requested --cls output, but this model wasn't trained with a CLS token"
+                         + (" (GPT-style models have none: use --last)." if arch == "gpt" else "."))
 
     vocab, tok_to_id, letters = build_vocab(
         logic, cls_model, tokenization,
-        number_pl=number_pl, number_pr=number_pr, number_vr=number_vr
+        number_pl=number_pl, number_pr=number_pr, number_vr=number_vr, arch=arch
     )
 
     if len(vocab) != vocab_size_ckpt:
@@ -146,7 +150,7 @@ def main():
         )
     check_saved_vocab(model_folder, vocab)
 
-    print(f"logic={logic} model: hidden={hidden} layers={layers} max_len={max_len} "
+    print(f"logic={logic} arch={arch} model: hidden={hidden} layers={layers} max_len={max_len} "
           f"vocab_size={vocab_size_ckpt} cls_model={cls_model} heads={heads}")
 
     # populate train.py's module-level globals so its EncoderTransformer/encode/
@@ -157,7 +161,8 @@ def main():
     tr.vocab_size = vocab_size_ckpt
     tr.max_len = max_len
     tr.pad_id = tok_to_id[PAD_TOKEN]
-    tr.mask_id = tok_to_id[MASK_TOKEN]
+    tr.mask_id = tok_to_id.get(MASK_TOKEN)  # (None for GPT-style models)
+    tr.arch = arch  # (read by EncoderTransformer: causal attention for GPT-style models)
     tr.cls = cls_model
     tr.tok_to_id = tok_to_id
     tr.vocab = vocab
@@ -177,6 +182,8 @@ def main():
 
     mean_reps = []
     cls_reps = [] if use_cls else None
+    last_reps = [] if args.last else None
+    n_prefix = n_prefix_tokens(arch, cls_model)  # [CLS] or [BOS]
 
     with torch.no_grad():
         for batch_input_ids, batch_attention_mask, batch_idx in dataloader:
@@ -186,12 +193,12 @@ def main():
             hidden_states, _ = model(batch_input_ids, batch_attention_mask)  # (B, T, H)
 
             mask = batch_attention_mask.unsqueeze(-1).float()  # (B, T, 1)
-            if cls_model:
-                # don't let [CLS] dominate the mean-pool; exclude position 0 from mean
-                pooled_mask = mask.clone()
-                pooled_mask[:, 0, :] = 0.0
-            else:
-                pooled_mask = mask
+            last_pos = batch_attention_mask.sum(dim=1) - 1  # position of the last real token ([EOS] for GPT-style)
+            # mean-pool over the tokens of the formula only: exclude [CLS] / [BOS] (position 0) and [EOS]
+            pooled_mask = mask.clone()
+            pooled_mask[:, :n_prefix, :] = 0.0
+            if arch == "gpt":
+                pooled_mask[torch.arange(len(last_pos), device=device), last_pos, :] = 0.0
 
             summed = (hidden_states * pooled_mask).sum(dim=1)
             counts = pooled_mask.sum(dim=1).clamp(min=1e-9)
@@ -200,6 +207,8 @@ def main():
 
             if use_cls:
                 cls_reps.append(hidden_states[:, 0, :].cpu().numpy())
+            if args.last:
+                last_reps.append(hidden_states[torch.arange(len(last_pos), device=device), last_pos, :].cpu().numpy())
 
     mean_reps = np.concatenate(mean_reps, axis=0)
 
@@ -222,6 +231,15 @@ def main():
             pickle.dump({"indexes": idx_list, "type": "cls", "reps": cls_reps}, f)
         print(f"saved cls representations for {len(idx_list)} items to {cls_path}")
         print(f"cls shape: {cls_reps.shape}")
+
+    if args.last:
+        last_reps = np.concatenate(last_reps, axis=0)
+        last_path = reps_folder(args.model, args.epoch, "last", dataset_folder) / f"{args.dataset_name}{suffix}"
+        last_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(last_path, "wb") as f:
+            pickle.dump({"indexes": idx_list, "type": "last", "reps": last_reps}, f)
+        print(f"saved last-position representations for {len(idx_list)} items to {last_path}")
+        print(f"last shape: {last_reps.shape}")
 
 
 if __name__ == "__main__":
