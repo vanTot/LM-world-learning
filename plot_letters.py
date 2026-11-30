@@ -1,6 +1,5 @@
 import argparse
 import pickle
-import string
 from pathlib import Path
 
 import numpy as np
@@ -15,7 +14,7 @@ from common import load_model_params, check_saved_vocab, tokenize, BIGRAM2_FILLE
 
 def build_vocab(number_pl, use_cls, tokenization="bigram"):
     # the vocab training.py builds for a PL model
-    vocab = common.build_vocab("pl", use_cls, tokenization, list(string.ascii_lowercase)[:number_pl])
+    vocab = common.build_vocab("pl", use_cls, tokenization, common.pl_letters(number_pl))
     tok_to_id = {tok: i for i, tok in enumerate(vocab)}
     return vocab, tok_to_id
 
@@ -112,7 +111,7 @@ def main():
         )
     check_saved_vocab(model_folder, vocab)
 
-    all_letters = list(string.ascii_lowercase)[:number_pl]
+    all_letters = common.pl_letters(number_pl)
     letter_of = valid_bigrams(all_letters, tokenization)
 
     if not args.all_letters:

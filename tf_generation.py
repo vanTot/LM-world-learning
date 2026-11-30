@@ -1,5 +1,5 @@
 from classes import PLetter, Neg, Conj, InterpretationFunc, check_type
-import string
+from common import pl_letters
 import random
 from pathlib import Path
 import argparse
@@ -163,7 +163,7 @@ def setup(number_pl_, max_depth_, act_world_, alt_worlds_):
   global number_pl, letters, act_world, alt_worlds, n_worlds, act_list, nact_list
 
   number_pl = number_pl_
-  letters = list(string.ascii_lowercase)[:number_pl]
+  letters = pl_letters(number_pl)
   act_world = set(act_world_)
   alt_worlds = list(alt_worlds_)
   act_list = sorted(act_world)
@@ -199,7 +199,7 @@ def main():
     prop_tf = args.prop_tf
     n_worlds = args.n_worlds
 
-    letters = list(string.ascii_lowercase)[:number_pl]
+    letters = pl_letters(number_pl)
     print(letters)
 
     k = n_true_letters(number_pl, prop_tf)

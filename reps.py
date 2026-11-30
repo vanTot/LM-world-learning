@@ -1,6 +1,5 @@
 import argparse
 import pickle
-import string
 from pathlib import Path
 import numpy as np
 import torch
@@ -19,12 +18,7 @@ def infer_arch_from_state_dict(state_dict):
 def build_vocab(logic, use_cls, tokenization="char",
                  number_pl=None, number_pr=None, number_vr=None):
     # builds the same vocab training.py would have built for this logic/tokenization
-    if logic == "pl":
-        letters = list(string.ascii_lowercase)[:number_pl]
-    else:
-        pred_letters = list(string.ascii_uppercase)[:number_pr]
-        var_letters = list(string.ascii_lowercase)[:number_vr]
-        letters = pred_letters + var_letters
+    letters = common.vocab_letters(logic, number_pl=number_pl, number_pr=number_pr, number_vr=number_vr)
 
     vocab = common.build_vocab(logic, use_cls, tokenization, letters)
     tok_to_id = {tok: i for i, tok in enumerate(vocab)}

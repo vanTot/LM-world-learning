@@ -1,7 +1,6 @@
 import pickle
 from pathlib import Path
 import argparse
-import string
 import torch
 import torch.nn as nn
 from torch.utils.data import TensorDataset, DataLoader
@@ -9,7 +8,7 @@ import os
 from torch.utils.data import WeightedRandomSampler
 import matplotlib.pyplot as plt
 import random
-from common import MODEL_PARAM_KEYS, CLS_TOKEN, PAD_TOKEN, MASK_TOKEN, TOKENIZATIONS, tokenize, build_vocab
+from common import vocab_letters, MODEL_PARAM_KEYS, CLS_TOKEN, PAD_TOKEN, MASK_TOKEN, TOKENIZATIONS, tokenize, build_vocab
 
 number_pl = None
 cls = None
@@ -184,7 +183,7 @@ def main():
         tfg.setup(number_pl_=number_pl, max_depth_=max_depth, 
                   act_world_=act_world, alt_worlds_=alt_worlds)
         # Build alphabet for PL
-        letters = list(string.ascii_lowercase)[:number_pl]
+        letters = vocab_letters("pl", number_pl=number_pl)
     else:
         # FOL: params is a dictionary
         domain = params['domain']
@@ -209,9 +208,7 @@ def main():
                   act_world_=act_world, alt_worlds_=alt_worlds)
         
         # Build alphabet for FOL
-        pred_letters = list(string.ascii_uppercase[:number_pr])
-        var_letters = list(string.ascii_lowercase[:number_vr])
-        letters = pred_letters + var_letters
+        letters = vocab_letters("fol", number_pr=number_pr, number_vr=number_vr)
         
         # We don't need number_pl for FOL, but keep it as None for compatibility
         number_pl = None

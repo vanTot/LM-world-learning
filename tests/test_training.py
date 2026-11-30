@@ -81,6 +81,18 @@ class TestFormulaSymbols(unittest.TestCase):
         self.assertEqual(tokenize("(¬ab)", "bigram2"), ["(¬", "ab", ")" + BIGRAM2_FILLER])
 
 
+class TestAlphabets(unittest.TestCase):
+    def test_alphabets(self):
+        from common import pl_letters, fol_variables, fol_predicates, vocab_letters
+        self.assertEqual(pl_letters(3), ["a", "b", "c"])
+        self.assertEqual(fol_predicates(2) + fol_variables(1), ["A", "B", "a"])
+        self.assertEqual(vocab_letters("fol", number_pr=2, number_vr=1), ["A", "B", "a"])
+        self.assertEqual(len(pl_letters(26)), 26)
+        for f in (pl_letters, fol_variables, fol_predicates):
+            with self.assertRaises(ValueError):  # used to silently return only 26 names
+                f(27)
+
+
 @unittest.skipIf(torch is None, "torch not installed")
 class TestPlotHelpers(unittest.TestCase):
     def test_model_params_formats(self):

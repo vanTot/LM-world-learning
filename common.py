@@ -1,5 +1,6 @@
 # Conventions shared by several scripts (file formats, ...), defined once so that they cannot diverge.
 import pickle
+import string
 from pathlib import Path
 
 # Fields of a model's params.pkl (written by training.py). params.pkl is a dict with these keys (plus "args",
@@ -74,3 +75,29 @@ def check_saved_vocab(model_folder, vocab):
             saved = pickle.load(f)
         if saved != vocab:
             raise ValueError(f"The rebuilt vocabulary differs from the one saved at training time ({path}).")
+
+
+# ---------------------------------------------------------------- alphabets
+def _alphabet(letters, n, what):
+    if not 0 <= n <= len(letters):
+        raise ValueError(f"at most {len(letters)} {what} are supported (single-character names), got {n}")
+    return list(letters[:n])
+
+
+def pl_letters(number_pl):  # propositional letters: a, b, c, ...
+    return _alphabet(string.ascii_lowercase, number_pl, "propositional letters")
+
+
+def fol_variables(number_vr):  # FOL variables: a, b, c, ...
+    return _alphabet(string.ascii_lowercase, number_vr, "variables")
+
+
+def fol_predicates(number_pr):  # FOL predicate names: A, B, C, ...
+    return _alphabet(string.ascii_uppercase, number_pr, "predicates")
+
+
+def vocab_letters(logic, number_pl=None, number_pr=None, number_vr=None):
+    # the letters of the vocabulary of a model (see build_vocab)
+    if logic == "pl":
+        return pl_letters(number_pl)
+    return fol_predicates(number_pr) + fol_variables(number_vr)

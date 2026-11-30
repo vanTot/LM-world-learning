@@ -1,6 +1,6 @@
 from classes_fol import V, P, InterpretationFunc, Model, Formula, PredApp, Neg, Ex, Conj
 import argparse
-import string
+from common import fol_variables, fol_predicates
 import random
 import itertools
 import pickle
@@ -189,8 +189,8 @@ def main():
 
     # define domain, variables, predicates (shared between worlds)
     domain = list(range(number_id))
-    variables = list(string.ascii_lowercase[:number_vr])
-    predicates = list(string.ascii_uppercase[:number_pr])
+    variables = fol_variables(number_vr)
+    predicates = fol_predicates(number_pr)
     p = pred_generator(predicates, min_arity, max_arity)
     v = [V(name) for name in variables]
     n_vars = len(v)
