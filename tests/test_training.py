@@ -56,6 +56,24 @@ class TestTraining(unittest.TestCase):
         self.assertIsNone(tr.train_step(ids, torch.zeros((2, 5), dtype=torch.long)))
 
 
+@unittest.skipIf(torch is None, "torch not installed")
+class TestMasking(unittest.TestCase):
+    def test_mlm_prob(self):
+        import training as tr
+        tr.cls, tr.mask_id = False, 1
+        ids, mask = torch.full((200, 50), 5), torch.ones((200, 50), dtype=torch.long)
+        try:
+            for p in (0.15, 0.5):
+                tr.mlm_prob = p
+                torch.manual_seed(0)
+                masked, labels = tr.mask_tokens(ids, mask)
+                rate = (labels != tr.IGNORE_INDEX).float().mean().item()
+                self.assertAlmostEqual(rate, p, delta=0.02)
+                self.assertTrue(((masked == 1) == (labels != tr.IGNORE_INDEX)).all())
+        finally:
+            tr.mlm_prob = tr.DEFAULT_MLM_PROB
+
+
 class TestFormulaSymbols(unittest.TestCase):
     # the symbol lists of the vocabulary must cover the characters produced by the formulas' __str__ methods
     def test_pl(self):

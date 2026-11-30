@@ -36,6 +36,10 @@ best_epoch = None
 # label of the positions ignored by the MLM loss (not masked, padding, [CLS]); PyTorch's conventional value
 IGNORE_INDEX = -100
 
+DEFAULT_LR = 3e-3  # learning rate of AdamW (--lr)
+DEFAULT_MLM_PROB = 0.15  # probability for each (non-padding, non-[CLS]) token to be masked (--mlm_prob)
+mlm_prob = DEFAULT_MLM_PROB  # set from --mlm_prob in main()
+
 def encode(i, max_len, t=True):
     formula = str(tfg.true_le(i)) if t else str(tfg.false_le(i))
     ids = [tok_to_id[tok] for tok in tokenize(formula, tokenization)]
@@ -68,7 +72,7 @@ class EncoderTransformer(nn.Module):
     logits = self.mlm_head(hidden)
     return hidden, logits    
 
-def mask_tokens(input_ids, attention_mask, mlm_prob=0.15):
+def mask_tokens(input_ids, attention_mask):
     labels = input_ids.clone()
     prob = torch.full(input_ids.shape, mlm_prob, device=input_ids.device)
     prob[attention_mask == 0] = 0.0
@@ -146,16 +150,23 @@ def main():
     parser.add_argument("--seed", type=int, default=0, help="seed for model init and sampling")
     parser.add_argument("--patience", type=int, default=5, help="stop after this many consecutive epochs with no dev loss improvement; halves lr on each bad epoch")
     parser.add_argument("--tokenization", choices=TOKENIZATIONS, default="char") 
+    parser.add_argument("--lr", type=float, default=DEFAULT_LR, help="initial learning rate of AdamW (halved on each epoch without dev loss improvement)")
+    parser.add_argument("--mlm_prob", type=float, default=DEFAULT_MLM_PROB, help="probability for each token to be masked")
     args = parser.parse_args()
+    if not args.lr > 0:
+        parser.error("--lr must be positive")
+    if not 0 < args.mlm_prob <= 1:
+        parser.error("--mlm_prob must be in (0, 1]")
 
     torch.manual_seed(args.seed)
     random.seed(args.seed)
 
-    global hidden, heads, layers, idx_t, dev_t, number_pl, cls, max_len, vocab, letters, tok_to_id, vocab_size, pad_id, mask_id, tokenization, tfg
+    global hidden, heads, layers, idx_t, dev_t, number_pl, cls, max_len, vocab, letters, tok_to_id, vocab_size, pad_id, mask_id, tokenization, tfg, mlm_prob
 
     folder = DATASET_DIR / args.dataset_folder
 
     cls = args.cls
+    mlm_prob = args.mlm_prob
     tokenization = args.tokenization
     batch_size = args.batch_size
     epochs = args.epochs
@@ -243,7 +254,7 @@ def main():
     # create model, optimizer and loss function
     global model, optimizer, loss_fn, dataloader, device, dataset, dev_dataset, dev_dataloader
     model = EncoderTransformer()
-    optimizer = torch.optim.AdamW(model.parameters(), lr=3e-3)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
     loss_fn = nn.CrossEntropyLoss(ignore_index=IGNORE_INDEX)
 
     dataset = FormulaDataset(idx_t, max_len)
@@ -288,6 +299,12 @@ def main():
         suffix += "_rb"
         if args.bias_power != 1.0:
             suffix += f"_bp{args.bias_power:g}"
+    # non-default values only, so that the folders of the models trained with the defaults keep their names
+    # (otherwise, runs only differing by these values would overwrite each other)
+    if args.lr != DEFAULT_LR:
+        suffix += f"_lr{args.lr:g}"
+    if args.mlm_prob != DEFAULT_MLM_PROB:
+        suffix += f"_mlm{args.mlm_prob:g}"
     if tokenization == "bigram":
         suffix += "_bigram"
     elif tokenization == "bigram2":
