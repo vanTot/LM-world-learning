@@ -186,7 +186,7 @@ def main():
     parser.add_argument("--max_depth", type=int, required=True, help="Maximum depth of formulas")
     parser.add_argument("--corpus_size", type=int, required=True, help="Size of the training corpus")
     parser.add_argument("--prop_tf", type=float, default=0.5, help="Proportion of true/false values for propositional letters")
-    parser.add_argument("--n_worlds", type=int, required=True, help="Number of alternative worlds")
+    parser.add_argument("--n_worlds", type=int, required=True, help="Total number of worlds (the actual world + n_worlds-1 alternative worlds)")
     parser.add_argument("--folder_name", type=str, required=True, help="Name of the folder to save the dataset")
     args = parser.parse_args()
 
