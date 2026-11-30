@@ -14,6 +14,13 @@ import tf_generation as tfg
 BIGRAM2_FILLER = "_"  # must match training.py's BIGRAM2_FILLER
 
 
+def tokenization_from_params(params):
+    # params.pkl of a model: (dataset_folder, cls, batch_size, epochs, hidden, heads, layers, r_bias,
+    # tokenization, logic); older versions had no `logic` field, and even older ones no `tokenization`
+    # field (bigram only). The tokenization is NOT the last field when `logic` is present.
+    return params[8] if len(params) >= 9 else "bigram"
+
+
 def build_vocab(number_pl, use_cls, tokenization="bigram"):
     # mirrors training.py's bigram/bigram2 vocab construction
     letters = list(string.ascii_lowercase)[:number_pl]
@@ -108,8 +115,8 @@ def main():
     checkpoint = model_folder / f"epoch_{args.epoch}.pt"
 
     params = pickle.load(open(model_folder / "params.pkl", "rb"))
-    dataset_folder_trained_on, cls_model, *_rest = params
-    tokenization = _rest[-1] if len(_rest) >= 7 else "bigram"
+    dataset_folder_trained_on, cls_model = params[0], params[1]
+    tokenization = tokenization_from_params(params)
 
     dataset_folder = args.dataset_folder or dataset_folder_trained_on
     ds_folder_path = project_root / "dataset" / dataset_folder
