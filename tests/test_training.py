@@ -34,6 +34,15 @@ class TestTraining(unittest.TestCase):
             self.assertEqual(build_vocab("pl", False, tokenization, self.tr.tfg.letters), vocab)
             self.assertEqual(build_vocab("pl", True, tokenization, self.tr.tfg.letters), ["[CLS]"] + vocab)
 
+    def test_build_vocab_gpt(self):
+        from common import build_vocab
+        letters = self.tr.tfg.letters
+        for tokenization, vocab in self.vocabs.items():
+            gpt = build_vocab("pl", False, tokenization, letters, arch="gpt")
+            self.assertEqual(gpt, ["[PAD]", "[BOS]", "[EOS]"] + vocab[2:])  # same tokens after the special ones
+        with self.assertRaises(ValueError):
+            build_vocab("pl", True, "char", letters, arch="gpt")
+
     def test_encode_matches_seq_len(self):
         tr = self.tr
         for tokenization, vocab in self.vocabs.items():
@@ -116,9 +125,12 @@ class TestPlotHelpers(unittest.TestCase):
     def test_model_params_formats(self):
         from common import normalize_model_params, MODEL_PARAM_KEYS
         values = ("ds", False, 128, 10, 128, 4, 2, False, "bigram2", "fol")
-        d = dict(zip(MODEL_PARAM_KEYS, values), args={"seed": 3})
-        self.assertIs(normalize_model_params(d), d)
-        self.assertEqual(normalize_model_params(values), dict(zip(MODEL_PARAM_KEYS, values)))
+        d = dict(zip(MODEL_PARAM_KEYS, values + ("gpt",)), args={"seed": 3})
+        self.assertEqual(normalize_model_params(d), d)
+        no_arch = {k: v for k, v in d.items() if k != "arch"}  # saved before `arch` existed
+        self.assertEqual(normalize_model_params(no_arch)["arch"], "bert")
+        self.assertNotIn("arch", no_arch)  # not modified in place
+        self.assertEqual(normalize_model_params(values), dict(zip(MODEL_PARAM_KEYS, values + ("bert",))))
         legacy9 = normalize_model_params(values[:9])
         self.assertEqual((legacy9["tokenization"], legacy9["logic"]), ("bigram2", "pl"))
         legacy8 = normalize_model_params(values[:8])

@@ -366,7 +366,7 @@ def main():
     p_out = out_dir / "params.pkl"
     model_params = {"dataset_folder": args.dataset_folder, "cls": cls, "batch_size": batch_size, "epochs": epochs,
                     "hidden": hidden, "heads": heads, "layers": layers, "r_bias": args.r_bias,
-                    "tokenization": tokenization, "logic": logic,
+                    "tokenization": tokenization, "logic": logic, "arch": "bert",
                     "args": vars(args)}  # all the command-line arguments (seed, bias_power, ...)
     assert set(model_params) == set(MODEL_PARAM_KEYS) | {"args"}
     with open(p_out, "wb") as f:

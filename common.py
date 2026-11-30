@@ -14,7 +14,7 @@ PLOTS_DIR = PROJECT_ROOT / "plots"
 
 def reps_folder(model, epoch, rep_type, dataset_folder):
     # folder of the representations (written by reps.py, read by probe.py) of the formulas of `dataset_folder`
-    # computed by `model` at `epoch` (rep_type: "mean" or "cls"); each file is named after a set of formulas
+    # computed by `model` at `epoch` (rep_type: "mean", "cls" or "last"); each file is named after a set of formulas
     # (e.g. "dev_t", or "dev_t_0" for alternative world 0)
     return REPS_DIR / model / str(epoch) / rep_type / dataset_folder
 
@@ -22,19 +22,22 @@ def reps_folder(model, epoch, rep_type, dataset_folder):
 # Fields of a model's params.pkl (written by training.py). params.pkl is a dict with these keys (plus "args",
 # all the command-line arguments of training.py); older versions stored a tuple of these values, in this order.
 MODEL_PARAM_KEYS = ("dataset_folder", "cls", "batch_size", "epochs", "hidden", "heads", "layers", "r_bias",
-                    "tokenization", "logic")
+                    "tokenization", "logic", "arch")
+ARCHS = ("bert", "gpt")  # masked LM with bidirectional attention / next-token LM with causal attention
 
 
 def normalize_model_params(params):
     # Returns the parameters of a model as a dict, whether `params` is a dict or a legacy tuple.
     if isinstance(params, dict):
-        return params
-    params = tuple(params)
-    # legacy tuples: 10 fields; 9 fields before `logic` was added (PL only); 8 before `tokenization` (bigram only)
-    assert len(params) in (8, 9, 10), f"unexpected model params.pkl content: {params}"
-    d = dict(zip(MODEL_PARAM_KEYS, params))
-    d.setdefault("tokenization", "bigram")
-    d.setdefault("logic", "pl")
+        d = dict(params)
+    else:
+        params = tuple(params)
+        # legacy tuples: 10 fields; 9 fields before `logic` was added (PL only); 8 before `tokenization` (bigram only)
+        assert len(params) in (8, 9, 10), f"unexpected model params.pkl content: {params}"
+        d = dict(zip(MODEL_PARAM_KEYS, params))
+        d.setdefault("tokenization", "bigram")
+        d.setdefault("logic", "pl")
+    d.setdefault("arch", "bert")  # all the models trained before `arch` was added are BERT-style
     return d
 
 
@@ -45,7 +48,8 @@ def load_model_params(model_folder):
 
 
 # ---------------------------------------------------------------- vocabulary and tokenization
-CLS_TOKEN, PAD_TOKEN, MASK_TOKEN = "[CLS]", "[PAD]", "[MASK]"
+CLS_TOKEN, PAD_TOKEN, MASK_TOKEN = "[CLS]", "[PAD]", "[MASK]"  # BERT-style models
+BOS_TOKEN, EOS_TOKEN = "[BOS]", "[EOS]"  # GPT-style models (beginning and end of a formula)
 # Non-letter characters of the formulas; they must match the __str__ methods of classes.py and classes_fol.py.
 PL_SYMBOLS = ["∧", "¬", "(", ")"]
 FOL_SYMBOLS = ["∃", "∧", "¬", "(", ")", ","]
@@ -67,12 +71,19 @@ def tokenize(formula, tokenization):
     raise ValueError(f"unknown tokenization: {tokenization!r}")
 
 
-def build_vocab(logic, use_cls, tokenization, letters):
+def build_vocab(logic, use_cls, tokenization, letters, arch="bert"):
     # Returns the vocabulary (list of tokens; a token's id is its index) of a model.
     # letters: the predicate/variable or propositional letters of the formulas
     symbols = PL_SYMBOLS if logic == "pl" else FOL_SYMBOLS
     alphabet = symbols + list(letters)
-    vocab = ([CLS_TOKEN] if use_cls else []) + [PAD_TOKEN, MASK_TOKEN]
+    if arch == "bert":
+        vocab = ([CLS_TOKEN] if use_cls else []) + [PAD_TOKEN, MASK_TOKEN]
+    elif arch == "gpt":
+        if use_cls:
+            raise ValueError("[CLS] is not supported by GPT-style models (it would only see itself)")
+        vocab = [PAD_TOKEN, BOS_TOKEN, EOS_TOKEN]
+    else:
+        raise ValueError(f"unknown architecture: {arch!r}")
     if tokenization == "char":
         return vocab + alphabet
     vocab += [c1 + c2 for c1 in alphabet for c2 in alphabet]
@@ -81,6 +92,18 @@ def build_vocab(logic, use_cls, tokenization, letters):
     elif tokenization != "bigram":
         raise ValueError(f"unknown tokenization: {tokenization!r}")
     return vocab
+
+
+def n_prefix_tokens(arch, use_cls):
+    # number of special tokens before the tokens of the formula: [CLS] (BERT-style, optional) or [BOS] (GPT-style)
+    return 1 if (arch == "gpt" or use_cls) else 0
+
+
+def special_tokens(arch, use_cls):
+    # the special tokens added to the tokens of a formula (not padding): [CLS], or [BOS] and [EOS]
+    if arch == "gpt":
+        return [BOS_TOKEN, EOS_TOKEN]
+    return [CLS_TOKEN] if use_cls else []
 
 
 def check_saved_vocab(model_folder, vocab):
