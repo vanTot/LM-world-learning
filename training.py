@@ -36,6 +36,9 @@ best_epoch = None
 # tokenization
 BIGRAM2_FILLER = "_"  # placeholder second char for the odd trailing character, bigram2 only
 
+# label of the positions ignored by the MLM loss (not masked, padding, [CLS]); PyTorch's conventional value
+IGNORE_INDEX = -100
+
 def encode(i, max_len, t=True):
     formula = str(tfg.true_le(i)) if t else str(tfg.false_le(i))
     if tokenization == "bigram":
@@ -88,14 +91,14 @@ def mask_tokens(input_ids, attention_mask, mlm_prob=0.15):
     if cls:
         prob[:, 0] = 0.0   # never mask [CLS]
     mask = torch.bernoulli(prob).bool()
-    labels[~mask] = -100
+    labels[~mask] = IGNORE_INDEX
     masked_input = input_ids.clone()
     masked_input[mask] = mask_id
     return masked_input, labels
 
 def train_step(input_ids, attention_mask):
     masked_input, labels = mask_tokens(input_ids, attention_mask)
-    if not (labels != -100).any():
+    if not (labels != IGNORE_INDEX).any():
         # no token was masked (unlikely, but possible for a small batch of short formulas, e.g. the last
         # batch of an epoch): the mean cross-entropy would be 0/0 = NaN (with zero gradients), which would
         # make the epoch's train loss NaN, so skip this batch
@@ -129,7 +132,7 @@ def eval_loss(dataloader):
     n_batches = 0
     with torch.no_grad():
         for batch_masked_input, batch_labels, batch_attention_mask in dataloader:
-            if not (batch_labels != -100).any():
+            if not (batch_labels != IGNORE_INDEX).any():
                 continue  # nothing to predict in this batch (its loss would be NaN)
             batch_masked_input = batch_masked_input.to(device)
             batch_labels = batch_labels.to(device)
@@ -273,7 +276,7 @@ def main():
     global model, optimizer, loss_fn, dataloader, device, dataset, dev_dataset, dev_dataloader
     model = EncoderTransformer()
     optimizer = torch.optim.AdamW(model.parameters(), lr=3e-3)
-    loss_fn = nn.CrossEntropyLoss(ignore_index=-100)
+    loss_fn = nn.CrossEntropyLoss(ignore_index=IGNORE_INDEX)
 
     dataset = FormulaDataset(idx_t, max_len)
 
