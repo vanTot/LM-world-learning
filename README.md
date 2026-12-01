@@ -91,12 +91,17 @@ needed (`true_le` / `false_le` in `tf_generation.py`, `form_le` in `tf_generatio
     to `max_depth`; the first half is `train`, the second half is `dev_t`.
   - `corpus_size` distinct false-formula indices are drawn the same way for `dev_f`.
 - **FOL:** all closed formulas are enumerated, independently of any world.
-  - Distinct indices are drawn uniformly among the closed formulas of depth `min_depth` to `max_depth`, and each formula
-    is evaluated in the actual world.
+  - Distinct indices are drawn among the closed formulas of depth `min_depth` to `max_depth`, and each formula is
+    evaluated in the actual world.
   - True formulas fill `train` (`corpus_size` formulas), then `dev_t`; false ones fill `dev_f`.
-- **Consequence of uniform sampling:** the number of formulas grows extremely fast with the depth (e.g. about 10¹³
-  closed formulas of depth 5 and 10²⁶ of depth 6 with 16 unary predicates and 2 variables), so in practice **almost
-  all the sampled formulas have the maximum depth**, and `--min_depth` has no visible effect.
+  - `--depth_sampling formulas` (default): every formula is equally likely. The number of formulas grows extremely
+    fast with the depth (e.g. about 10¹³ closed formulas of depth 5 and 10²⁶ of depth 6 with 16 unary predicates and
+    2 variables), so in practice **almost all the sampled formulas have the maximum depth**, and `--min_depth` has no
+    visible effect.
+  - `--depth_sampling uniform`: each draw first picks a depth uniformly in [`min_depth`, `max_depth`], then a formula
+    of that depth. A depth whose formulas have all been drawn (e.g. the 32 formulas `(∃xA(x))` of depth 2 with 16
+    unary predicates and 2 variables) is no longer picked. The depths of the true and false formulas still differ,
+    because deeper formulas are more often false. The script prints the depth distribution of each set.
 
 ### Dataset files
 

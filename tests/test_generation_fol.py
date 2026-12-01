@@ -111,6 +111,37 @@ class TestFOLEnumeration(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     tff.load_worlds(d, *bad)
 
+    def test_depth_of(self):
+        def depth(s):  # depth of a formula string (an atom "A(a)" has depth 1)
+            d = m = 0
+            for c in s:
+                d += (c == "(") - (c == ")")
+                m = max(m, d)
+            return m
+        tff.setup([0, 1], ["a", "b"], [P("A", 1), P("B", 2)], 1, 2, 1, 5, None, [])
+        for i in list(range(0, tff.S[4][0], 7)) + list(range(tff.S[4][0], tff.S[5][0], 99991)):
+            self.assertEqual(tff.depth_of(i), depth(str(tff.form_le(i, 0, []))), i)
+
+    def test_depth_sampler(self):
+        random.seed(0)
+        tff.setup([0, 1], ["a", "b"], [P("A", 1), P("B", 1)], 1, 1, 1, 6, None, [])
+        sizes = {d: tff.C[d][0] for d in range(2, 7)}  # (no closed formula of depth 1: no 0-ary predicate)
+        self.assertEqual(sizes[2], 4)
+        sampler = tff.DepthSampler(1, 6)
+        draws = [sampler.draw() for _ in range(5000)]
+        self.assertEqual(len(set(draws)), len(draws))  # distinct
+        depths = [tff.depth_of(i) for i in draws]
+        counts = {d: depths.count(d) for d in range(1, 7)}
+        self.assertEqual(counts[1], 0)
+        self.assertEqual(counts[2], sizes[2])  # small depths are exhausted...
+        self.assertEqual(counts[3], sizes[3])
+        for d in (4, 5, 6):  # ...and the other depths share the draws equally (even when partly drawn, like 4)
+            self.assertAlmostEqual(counts[d] / 5000, (5000 - sizes[2] - sizes[3]) / 3 / 5000, delta=0.03)
+        small = tff.DepthSampler(2, 2)
+        self.assertEqual(sorted(small.draw() for _ in range(4)), list(range(tff.S[1][0], tff.S[2][0])))
+        with self.assertRaises(RuntimeError):
+            small.draw()
+
 
 if __name__ == "__main__":
     unittest.main()

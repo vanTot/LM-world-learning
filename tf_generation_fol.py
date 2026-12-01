@@ -3,6 +3,7 @@ import argparse
 from common import fol_variables, fol_predicates, proportion_count, DATASET_DIR
 import random
 import itertools
+from collections import Counter
 import pickle
 from pathlib import Path
 
@@ -150,6 +151,36 @@ def load_worlds(folder, world, number_id, number_pr, min_arity, max_arity):
         raise ValueError(f"--world must be between 0 and {len(worlds) - 1} ({folder} has {len(worlds)} worlds).")
     return domain, predicates, worlds[world], worlds[:world] + worlds[world + 1:]
 
+class DepthSampler:
+    # Draws distinct indices of closed formulas with a depth chosen uniformly in [min_depth, max_depth], then a formula
+    # chosen uniformly among the closed formulas of that depth (the indices of the formulas of depth d are
+    # [S[d-1][0], S[d][0])). A depth whose formulas have all been drawn is no longer chosen.
+    def __init__(self, min_depth, max_depth):
+        self.blocks = [(S[d - 1][0], S[d][0]) for d in range(min_depth, max_depth + 1) if S[d][0] > S[d - 1][0]]
+        self.drawn = {block: 0 for block in self.blocks}
+        self.seen = set()
+
+    def draw(self):
+        if not self.blocks:
+            raise RuntimeError("All the closed formulas of the requested depths have been drawn.")
+        k = random.randrange(len(self.blocks))
+        start, end = self.blocks[k]
+        idx = random.randrange(start, end)
+        while idx in self.seen:  # (retry within the same depth, so that each depth keeps the same probability)
+            idx = random.randrange(start, end)
+        self.seen.add(idx)
+        self.drawn[(start, end)] += 1
+        if self.drawn[(start, end)] == end - start:
+            del self.blocks[k]
+        return idx
+
+def depth_of(idx):
+    # depth of the closed formula of index idx
+    d = 1
+    while idx >= S[d][0]:
+        d += 1
+    return d
+
 def setup(domain_, variables_, predicates_, min_arity_, max_arity_, min_depth_, max_depth_, act_world_, alt_worlds_):
     global domain, variables, p, v, n_vars, min_depth, max_depth, act_world, alt_worlds, C, S, cache
 
@@ -195,6 +226,11 @@ def main():
     parser.add_argument("--folder_name", type=str, required=True)
     parser.add_argument("--prop_tf", type=float, default=0.5)
     parser.add_argument('--prop_spread', action='store_true', default=False, help="each predicate's extension contains a random number of tuples between 2 and prop_tf * (number of tuples) (varies by predicate)")
+    parser.add_argument("--depth_sampling", choices=["formulas", "uniform"], default="formulas",
+                        help="formulas: each closed formula of depth min_depth..max_depth is equally likely (in "
+                             "practice, almost all have the maximum depth, as the number of formulas grows extremely "
+                             "fast with the depth); uniform: the depth is drawn uniformly in [min_depth, max_depth], "
+                             "then a formula of that depth")
     parser.add_argument("--worlds_from", type=str, default=None,
                         help="name of the folder of an existing dataset whose domain, predicates and worlds are reused "
                              "instead of generating new ones (--n_worlds, --prop_tf and --prop_spread are then ignored)")
@@ -264,12 +300,14 @@ def main():
     attempts = 0
     max_attempts = 10_000_000
 
-    print(f"Generating and filtering formulas (depth {min_depth}–{max_depth}, total indices {total_idx})...")
+    sampler = DepthSampler(min_depth, max_depth) if args.depth_sampling == "uniform" else None
+    print(f"Generating and filtering formulas (depth {min_depth}–{max_depth}, total indices {total_idx}, "
+          f"depth sampling: {args.depth_sampling})...")
 
     while (len(train_true) < corpus_size or len(dev_true) < corpus_size or len(dev_false) < corpus_size):
         if attempts > max_attempts:
             raise RuntimeError("Too many attempts. Try increasing max_depth or decreasing corpus_size.")
-        idx = random.randint(start_idx, total_idx - 1)
+        idx = random.randint(start_idx, total_idx - 1) if sampler is None else sampler.draw()
         if idx in seen:
             attempts += 1
             continue
@@ -287,6 +325,9 @@ def main():
         attempts += 1
 
     print(f"Collected: train_true={len(train_true)}, dev_true={len(dev_true)}, dev_false={len(dev_false)}")
+    for name, indices in (("train", train_true), ("dev_t", dev_true), ("dev_f", dev_false)):
+        depths = Counter(depth_of(i) for i in indices)
+        print(f"  depths of {name}: " + ", ".join(f"{d}: {depths[d]}" for d in sorted(depths)))
 
     #compute probs over alternative worlds (same as PL)
     print("Computing probabilities over alternative worlds...")
