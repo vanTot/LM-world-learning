@@ -25,7 +25,7 @@ plots) are written to folders next to the scripts, which git ignores (see [Outpu
 |---|---|---|
 | 1. Generate worlds and formulas | `tf_generation.py` | `tf_generation_fol.py` |
 | 2. Train a language model | `training.py` | `training.py --logic fol` |
-| 3. Analyse it | `reps.py`, `probe.py`, `alt_truths.py`, `plot.py`, `plot_letters.py` | `reps.py`, `probe.py`, `plot_preds_fol.py`, `filter_uw_fol.py` / `filter_uw_fol2.py` + `plot_convar_fol.py`, `unary_worlds.py`, `individuals_from_embeddings.py` |
+| 3. Analyse it | `reps.py`, `probe.py`, `alt_truths.py`, `plot.py`, `plot_letters.py` | `reps.py`, `probe.py`, `plot_preds_fol.py`, `filter_uw_fol.py` / `filter_uw_fol2.py` + `plot_convar_fol.py`, `unary_worlds.py`, `minimal_pairs.py`, `individuals_from_embeddings.py` |
 
 Shared conventions (folders, file formats, vocabularies, tokenizations, alphabets) are defined once in `common.py`.
 
@@ -186,6 +186,26 @@ alternative world) and `dev_data.pkl` (FOL, `filter_uw_fol.py` / `filter_uw_fol2
   the positions are converted to the model's notation). For GPT-style models, the hidden state at a variable only
   depends on what precedes it.
 
+### Do the models know their world? Minimal pairs (FOL)
+
+`minimal_pairs.py --models <model> [<model> ...]` scores the models on pairs φ / ¬φ: exactly one of them is true in
+any world, and a model that knows its world should give the true one the higher probability.
+- **Score of a model for φ:** Δ = log p(φ) − log p(¬φ): the log-probability for GPT-style models, the
+  pseudo-log-likelihood (each token masked in turn) for BERT-style models.
+- **Measure:** the AUC of Δ as a predictor of the truth of φ in a world. AUC is insensitive to a constant offset, so
+  the fact that ¬φ is longer than φ doesn't matter. 0.5 means no knowledge of that world.
+- **Grid:** models trained on datasets generated with `--worlds_from` share their language, so they are scored on the
+  same formulas against each world. The diagonal (each model against its own world) should beat the rest; the
+  own-world advantage is the AUC against the own world minus the mean AUC against the others.
+- **Formulas:** depths uniform in `[--min_depth, --max_depth]` (by default up to the maximum depth of the datasets
+  minus 1, so that ¬φ is in the training distribution). A φ is excluded if φ or ¬φ is in a training set, and, unless
+  `--all_formulas`, if it has the same truth value in all the worlds.
+- **Significance:** a permutation test over the assignments of the worlds to the models (with 4 models, 24
+  assignments, so p ≥ 1/24). This accounts for the differences between models, which a resampling of the formulas
+  (also reported) ignores.
+- **Control:** `--untrained` scores the untrained models.
+- **Output:** `probe_results/minimal_pairs_<model>.json`.
+
 ### Individuals in the predicate encodings (FOL)
 
 Do the individuals of the world show up in the static encodings of the unary predicates?
@@ -226,4 +246,5 @@ The tests check, among other things:
 - the unique-witness filters;
 - the vocabularies, notations and tokenizations (including that Polish strings parse back to the formulas);
 - the training objectives of both architectures;
-- the analyses of `unary_worlds.py` and `individuals_from_embeddings.py`, on synthetic data.
+- the analyses of `unary_worlds.py` and `individuals_from_embeddings.py`, on synthetic data;
+- the log-probabilities and pseudo-log-likelihoods of `minimal_pairs.py`, against a naive computation.
