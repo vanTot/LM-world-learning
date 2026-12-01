@@ -9,10 +9,12 @@ from torch.utils.data import WeightedRandomSampler
 import matplotlib.pyplot as plt
 import random
 from common import (DATASET_DIR, MODEL_DIR, vocab_letters, MODEL_PARAM_KEYS, CLS_TOKEN, PAD_TOKEN, MASK_TOKEN,
-                    BOS_TOKEN, EOS_TOKEN, TOKENIZATIONS, ARCHS, tokenize, build_vocab, special_tokens)
+                    BOS_TOKEN, EOS_TOKEN, TOKENIZATIONS, ARCHS, NOTATIONS, DEFAULT_NOTATION, tokenize, build_vocab,
+                    special_tokens, formula_string)
 
 number_pl = None
 arch = "bert"  # "bert": masked LM, bidirectional attention; "gpt": next-token LM, causal attention
+notation = "infix"  # how formulas are written (see common.NOTATIONS); set from --notation in main()
 cls = None
 letters = []
 vocab = []
@@ -42,8 +44,12 @@ DEFAULT_LR = 3e-3  # learning rate of AdamW (--lr)
 DEFAULT_MLM_PROB = 0.15  # probability for each (non-padding, non-[CLS]) token to be masked (--mlm_prob)
 mlm_prob = DEFAULT_MLM_PROB  # set from --mlm_prob in main()
 
+def formula_text(i, t=True):
+    # the string, in the model's notation, of the true (t) or false formula of index i
+    return formula_string(tfg.true_le(i) if t else tfg.false_le(i), notation)
+
 def encode(i, max_len, t=True):
-    formula = str(tfg.true_le(i)) if t else str(tfg.false_le(i))
+    formula = formula_text(i, t)
     ids = [tok_to_id[tok] for tok in tokenize(formula, tokenization)]
     if arch == "gpt":
         ids = [tok_to_id[BOS_TOKEN]] + ids + [tok_to_id[EOS_TOKEN]]
@@ -175,6 +181,9 @@ def main():
     parser.add_argument("--patience", type=int, default=5, help="stop after this many consecutive epochs with no dev loss improvement; halves lr on each bad epoch")
     parser.add_argument("--tokenization", choices=TOKENIZATIONS, default="char") 
     parser.add_argument("--arch", choices=ARCHS, default="bert", help="bert: masked LM with bidirectional attention; gpt: next-token LM with causal attention")
+    parser.add_argument("--notation", choices=NOTATIONS, default=DEFAULT_NOTATION,
+                        help="polish: prefix notation without brackets nor commas, e.g. ∃a∧Aa¬Bab; "
+                             "infix: fully bracketed, e.g. (∃a(A(a)∧(¬B(a,b))))")
     parser.add_argument("--lr", type=float, default=DEFAULT_LR, help="initial learning rate of AdamW (halved on each epoch without dev loss improvement)")
     parser.add_argument("--mlm_prob", type=float, default=DEFAULT_MLM_PROB, help="probability for each token to be masked")
     args = parser.parse_args()
@@ -190,12 +199,13 @@ def main():
     torch.manual_seed(args.seed)
     random.seed(args.seed)
 
-    global hidden, heads, layers, idx_t, dev_t, number_pl, cls, max_len, vocab, letters, tok_to_id, vocab_size, pad_id, mask_id, tokenization, tfg, mlm_prob, arch
+    global hidden, heads, layers, idx_t, dev_t, number_pl, cls, max_len, vocab, letters, tok_to_id, vocab_size, pad_id, mask_id, tokenization, tfg, mlm_prob, arch, notation
 
     folder = DATASET_DIR / args.dataset_folder
 
     cls = args.cls
     arch = args.arch
+    notation = args.notation
     mlm_prob = args.mlm_prob
     tokenization = args.tokenization
     batch_size = args.batch_size
@@ -260,20 +270,15 @@ def main():
     dev_f = pickle.load(open(folder / "dev_f.pkl", "rb"))
 
     # build the vocabulary (using the appropriate alphabet)
-    vocab = build_vocab(logic, cls, tokenization, letters, arch=arch)
+    vocab = build_vocab(logic, cls, tokenization, letters, arch=arch, notation=notation)
 
     tok_to_id = {tok: i for i, tok in enumerate(vocab)}
     
     # Compute max_len (for FOL we need to handle the string conversion appropriately)
-    if logic == 'pl':
-        max_len = max(max(seq_len(str(tfg.true_le(i))) for i in idx_t),
-                  max(seq_len(str(tfg.true_le(i))) for i in dev_t),
-                  max(seq_len(str(tfg.false_le(i))) for i in dev_f))
-    else:
-        # For FOL, true_le and false_le are aliases to form_le
-        max_len = max(max(seq_len(str(tfg.true_le(i))) for i in idx_t),
-                  max(seq_len(str(tfg.true_le(i))) for i in dev_t),
-                  max(seq_len(str(tfg.false_le(i))) for i in dev_f))
+    # (for FOL, true_le and false_le are both form_le)
+    max_len = max(max(seq_len(formula_text(i)) for i in idx_t),
+                  max(seq_len(formula_text(i)) for i in dev_t),
+                  max(seq_len(formula_text(i, t=False)) for i in dev_f))
     
     max_len += len(special_tokens(arch, cls))
     vocab_size = len(vocab)
@@ -324,6 +329,10 @@ def main():
     suffix = ""
     if args.arch == "gpt":
         suffix += "_gpt"
+    if notation == "polish":
+        # (the notation of the models trained before Polish notation became the default is infix; the folders of
+        # Polish-notation models are marked, so that they cannot overwrite these models)
+        suffix += "_polish"
     if args.cls:
         suffix += "_cls"
     if args.r_bias:
@@ -398,6 +407,7 @@ def main():
     model_params = {"dataset_folder": args.dataset_folder, "cls": cls, "batch_size": batch_size, "epochs": epochs,
                     "hidden": hidden, "heads": heads, "layers": layers, "r_bias": args.r_bias,
                     "tokenization": tokenization, "logic": logic, "arch": arch,
+                    "notation": notation,
                     "args": vars(args)}  # all the command-line arguments (seed, bias_power, ...)
     assert set(model_params) == set(MODEL_PARAM_KEYS) | {"args"}
     with open(p_out, "wb") as f:

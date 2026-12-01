@@ -22,7 +22,7 @@ def reps_folder(model, epoch, rep_type, dataset_folder):
 # Fields of a model's params.pkl (written by training.py). params.pkl is a dict with these keys (plus "args",
 # all the command-line arguments of training.py); older versions stored a tuple of these values, in this order.
 MODEL_PARAM_KEYS = ("dataset_folder", "cls", "batch_size", "epochs", "hidden", "heads", "layers", "r_bias",
-                    "tokenization", "logic", "arch")
+                    "tokenization", "logic", "arch", "notation")
 ARCHS = ("bert", "gpt")  # masked LM with bidirectional attention / next-token LM with causal attention
 
 
@@ -38,6 +38,7 @@ def normalize_model_params(params):
         d.setdefault("tokenization", "bigram")
         d.setdefault("logic", "pl")
     d.setdefault("arch", "bert")  # all the models trained before `arch` was added are BERT-style
+    d.setdefault("notation", "infix")  # and were trained on fully bracketed formulas
     return d
 
 
@@ -50,11 +51,81 @@ def load_model_params(model_folder):
 # ---------------------------------------------------------------- vocabulary and tokenization
 CLS_TOKEN, PAD_TOKEN, MASK_TOKEN = "[CLS]", "[PAD]", "[MASK]"  # BERT-style models
 BOS_TOKEN, EOS_TOKEN = "[BOS]", "[EOS]"  # GPT-style models (beginning and end of a formula)
-# Non-letter characters of the formulas; they must match the __str__ methods of classes.py and classes_fol.py.
+# Non-letter characters of the formulas in infix notation; they must match the __str__ methods of classes.py and
+# classes_fol.py (and render() below).
 PL_SYMBOLS = ["∧", "¬", "(", ")"]
 FOL_SYMBOLS = ["∃", "∧", "¬", "(", ")", ","]
 BIGRAM2_FILLER = "_"  # placeholder second char for the odd trailing character, bigram2 only
 TOKENIZATIONS = ("char", "bigram", "bigram2")
+# How formulas are written: "infix": fully bracketed, e.g. (∃a(A(a)∧(¬B(a,b)))); "polish": prefix notation, without
+# brackets nor commas, e.g. ∃a∧Aa¬Bab (unambiguous, as the arity of each predicate is fixed and names are one character)
+NOTATIONS = ("polish", "infix")
+DEFAULT_NOTATION = "polish"
+
+
+def symbols(logic, notation="infix"):
+    # the non-letter characters of the formulas
+    syms = PL_SYMBOLS if logic == "pl" else FOL_SYMBOLS
+    if notation == "infix":
+        return list(syms)
+    if notation == "polish":
+        return [c for c in syms if c not in "(),"]
+    raise ValueError(f"unknown notation: {notation!r}")
+
+
+def render(formula, notation, path=()):
+    # Returns the string of a formula (PL: classes.py, FOL: classes_fol.py) in `notation`, as a list of
+    # (character, tag) pairs; the tag identifies the occurrence of a symbol independently of the notation (the path of
+    # its subformula in the formula tree and its role in it), and is None for brackets and commas.
+    import classes as pl
+    import classes_fol as fol
+    infix = notation == "infix"
+    if notation not in NOTATIONS:
+        raise ValueError(f"unknown notation: {notation!r}")
+
+    def name(n, role):
+        return [(c, (path, role, j)) for j, c in enumerate(n)]
+
+    if isinstance(formula, pl.PLetter):
+        return name(formula._p, "letter")
+    if isinstance(formula, fol.PredApp):
+        out = name(formula._pred._name, "pred")
+        if infix:
+            out.append(("(", None))  # (also for 0-ary predicates: "A()")
+        for k, arg in enumerate(formula._args):
+            if infix and k > 0:
+                out.append((",", None))
+            out += name(arg._name, ("arg", k))
+        if infix:
+            out.append((")", None))
+        return out
+    if isinstance(formula, (pl.Neg, fol.Neg)):
+        body = render(formula._phi, notation, path + (0,))
+        return [("(", None), ("¬", (path, "¬", 0))] + body + [(")", None)] if infix else [("¬", (path, "¬", 0))] + body
+    if isinstance(formula, fol.Ex):
+        head = [("∃", (path, "∃", 0))] + name(formula._v._name, "var")
+        body = render(formula._phi, notation, path + (0,))
+        return [("(", None)] + head + body + [(")", None)] if infix else head + body
+    if isinstance(formula, (pl.Conj, fol.Conj)):
+        left = render(formula._phi, notation, path + (0,))
+        right = render(formula._psi, notation, path + (1,))
+        op = [("∧", (path, "∧", 0))]
+        return [("(", None)] + left + op + right + [(")", None)] if infix else op + left + right
+    raise TypeError(f"Unhandled formula type: {type(formula)}")
+
+
+def formula_string(formula, notation):
+    # the string of a formula in `notation`
+    if notation == "infix":
+        return str(formula)
+    return "".join(c for c, _ in render(formula, notation))
+
+
+def position_map(formula, source, target):
+    # {position in the string in `source` notation: position of the same symbol in the string in `target` notation},
+    # for all the characters that are not brackets or commas
+    positions = {tag: i for i, (_, tag) in enumerate(render(formula, target)) if tag is not None}
+    return {i: positions[tag] for i, (_, tag) in enumerate(render(formula, source)) if tag is not None}
 
 
 def tokenize(formula, tokenization):
@@ -71,11 +142,10 @@ def tokenize(formula, tokenization):
     raise ValueError(f"unknown tokenization: {tokenization!r}")
 
 
-def build_vocab(logic, use_cls, tokenization, letters, arch="bert"):
+def build_vocab(logic, use_cls, tokenization, letters, arch="bert", notation="infix"):
     # Returns the vocabulary (list of tokens; a token's id is its index) of a model.
     # letters: the predicate/variable or propositional letters of the formulas
-    symbols = PL_SYMBOLS if logic == "pl" else FOL_SYMBOLS
-    alphabet = symbols + list(letters)
+    alphabet = symbols(logic, notation) + list(letters)
     if arch == "bert":
         vocab = ([CLS_TOKEN] if use_cls else []) + [PAD_TOKEN, MASK_TOKEN]
     elif arch == "gpt":

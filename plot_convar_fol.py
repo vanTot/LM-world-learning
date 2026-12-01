@@ -14,7 +14,7 @@ import tf_generation_fol as tfg
 from classes_fol import P
 from reps import infer_arch_from_state_dict
 from common import (PROJECT_ROOT, MODEL_DIR, DATASET_DIR, load_model_params, n_prefix_tokens, CLS_TOKEN, PAD_TOKEN,
-                    MASK_TOKEN, BOS_TOKEN, EOS_TOKEN, FOL_SYMBOLS)
+                    MASK_TOKEN, BOS_TOKEN, EOS_TOKEN, FOL_SYMBOLS, position_map)
 from matplotlib.colors import BoundaryNorm, ListedColormap
 from matplotlib.patches import Patch
 
@@ -59,6 +59,7 @@ def load_model_and_vocab(model_name, epoch, device):
     tr.vocab = vocab
     tr.letters = letters
     tr.tokenization = tokenization
+    tr.notation = model_params["notation"]  # (read by encode)
     tr.tfg = tfg
 
     model = tr.EncoderTransformer()
@@ -82,8 +83,11 @@ def setup_tfg(r_folder, r_params, active_world, alt_worlds):
               act_world_=active_world, alt_worlds_=alt_worlds)
 
 
-def extract_records(model, dataloader, idx_list, positions_by_idx, n_prefix, vocab, device, form_le=None):
+def extract_records(model, dataloader, idx_list, positions_by_idx, n_prefix, vocab, device, form_le=None,
+                    notation="infix"):
     # n_prefix: number of special tokens ([CLS] or [BOS]) before the tokens of the formula
+    # positions_by_idx: positions of characters in the infix string of each formula (as computed by filter_uw_fol.py
+    # and filter_uw_fol2.py), converted here to positions in the string in the model's notation
     records = []
     prefix_offset = n_prefix
     global_i = 0
@@ -100,11 +104,13 @@ def extract_records(model, dataloader, idx_list, positions_by_idx, n_prefix, voc
                 idx = idx_list[global_i + i]
                 results = positions_by_idx[idx]  # list of (char_idx, witness)
 
-                formula_str = form_le(idx, 0, []).__str__()
+                formula = form_le(idx, 0, [])
+                formula_str = str(formula)
+                to_model = position_map(formula, "infix", notation) if notation != "infix" else None
 
                 for char_idx, val in results:
                     var_name = formula_str[char_idx] if formula_str is not None else None
-                    token_idx = char_idx + prefix_offset
+                    token_idx = (char_idx if to_model is None else to_model[char_idx]) + prefix_offset
 
                     tok_id = batch_input_ids[i, token_idx].item()
                     actual_char = vocab[tok_id]
@@ -202,7 +208,8 @@ def main():
     if arch == "gpt":
         print("NOTE: GPT-style model: the vector at a position only depends on the tokens before it (included), "
               "so it cannot depend on what follows a variable (e.g. the body of the formula that determines a witness).")
-    records = extract_records(model, dataloader, idx_list, positions_by_idx, n_prefix, vocab, device, form_le=form_le)
+    records = extract_records(model, dataloader, idx_list, positions_by_idx, n_prefix, vocab, device, form_le=form_le,
+                              notation=tr.notation)
     print(f"Extracted {len(records)} unique-variable contextual representations "
           f"from {len(idx_list)} formulas.")
     

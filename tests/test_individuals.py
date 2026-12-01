@@ -74,10 +74,13 @@ class TestIndividualsFromEmbeddings(unittest.TestCase):
     def test_predicate_tokens(self):
         from classes_fol import P
         preds = [P("A", 1), P("C", 1)]
-        self.assertEqual(self.ie.predicate_tokens(preds, "char"), ["A", "C"])
-        self.assertEqual(self.ie.predicate_tokens(preds, "bigram"), ["A(", "C("])
-        with self.assertRaises(ValueError):
-            self.ie.predicate_tokens(preds, "bigram2")
+        for notation in ("infix", "polish"):
+            self.assertEqual(self.ie.predicate_tokens(preds, "char", notation), ["A", "C"])
+            with self.assertRaises(ValueError):
+                self.ie.predicate_tokens(preds, "bigram2", notation)
+        self.assertEqual(self.ie.predicate_tokens(preds, "bigram", "infix"), ["A(", "C("])
+        with self.assertRaises(ValueError):  # (a predicate is followed by a variable: "Aa", "Ab", ...)
+            self.ie.predicate_tokens(preds, "bigram", "polish")
 
 
 if __name__ == "__main__":

@@ -188,12 +188,14 @@ class TestPlotHelpers(unittest.TestCase):
     def test_model_params_formats(self):
         from common import normalize_model_params, MODEL_PARAM_KEYS
         values = ("ds", False, 128, 10, 128, 4, 2, False, "bigram2", "fol")
-        d = dict(zip(MODEL_PARAM_KEYS, values + ("gpt",)), args={"seed": 3})
+        d = dict(zip(MODEL_PARAM_KEYS, values + ("gpt", "polish")), args={"seed": 3})
         self.assertEqual(normalize_model_params(d), d)
-        no_arch = {k: v for k, v in d.items() if k != "arch"}  # saved before `arch` existed
+        no_arch = {k: v for k, v in d.items() if k not in ("arch", "notation")}  # saved before they existed
         self.assertEqual(normalize_model_params(no_arch)["arch"], "bert")
+        self.assertEqual(normalize_model_params(no_arch)["notation"], "infix")
         self.assertNotIn("arch", no_arch)  # not modified in place
-        self.assertEqual(normalize_model_params(values), dict(zip(MODEL_PARAM_KEYS, values + ("bert",))))
+        self.assertEqual(normalize_model_params(values),
+                         dict(zip(MODEL_PARAM_KEYS, values + ("bert", "infix"))))
         legacy9 = normalize_model_params(values[:9])
         self.assertEqual((legacy9["tokenization"], legacy9["logic"]), ("bigram2", "pl"))
         legacy8 = normalize_model_params(values[:8])

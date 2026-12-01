@@ -85,12 +85,12 @@ def form_le(i, k, bag):
     return form(i, e, bag)
 
 def true_le(i):
-    # just to match with training code
-    return str(form_le(i, 0, []))
+    # the closed formula of index i (same interface as tf_generation.py, used by training.py; in FOL, true and false
+    # formulas are enumerated together, independently of any world)
+    return form_le(i, 0, [])
 
 def false_le(i):
-    #same
-    return str(form_le(i, 0, []))
+    return form_le(i, 0, [])
 
 def _index_to_tuple(idx, domain, arity):
     # decode a flat index in [0, len(domain)**arity) into a domain-tuple (mixed-radix)

@@ -36,7 +36,7 @@ import training as tr
 import tf_generation_fol as tfg
 from classes_fol import P
 from common import (MODEL_DIR, DATASET_DIR, PROBE_RESULTS_DIR, PLOTS_DIR, load_model_params, check_saved_vocab,
-                    tokenize, special_tokens, PAD_TOKEN, MASK_TOKEN)
+                    tokenize, special_tokens, formula_string, PAD_TOKEN, MASK_TOKEN)
 from plot_preds_fol import find_checkpoint
 from reps import infer_arch_from_state_dict
 from unary_worlds import unary_predicates, extension_matrix, merge_indistinguishable, load_dataset_worlds
@@ -97,14 +97,16 @@ def pca_spectrum(E):
 
 
 # ---------------------------------------------------------------- models
-def predicate_tokens(preds, tokenization):
-    # the token of each unary predicate: the predicate itself, or the bigram "A(" (a unary predicate is always
-    # followed by "("); with bigram2, the tokens containing a predicate depend on its position in the formula
+def predicate_tokens(preds, tokenization, notation):
+    # the token of each unary predicate: the predicate itself, or, in infix notation, the bigram "A(" (a predicate is
+    # always followed by "("); otherwise (bigram2, or bigram in Polish notation, where a predicate is followed by a
+    # variable), the tokens containing a predicate also contain other symbols, which vary
     if tokenization == "char":
         return [pr._name for pr in preds]
-    if tokenization == "bigram":
+    if tokenization == "bigram" and notation == "infix":
         return [pr._name + "(" for pr in preds]
-    raise ValueError(f"The predicates have no static encoding with the {tokenization!r} tokenization.")
+    raise ValueError(f"The predicates have no static encoding with the {tokenization!r} tokenization in "
+                     f"{notation} notation.")
 
 
 def load_model(name, epoch):
@@ -142,7 +144,7 @@ def set_model_globals(params, state_dict, vocab):
     # sets the module-level settings of training.py (read by encode, EncoderTransformer and mask_tokens)
     tr.vocab_size, tr.max_len = infer_arch_from_state_dict(state_dict)
     tr.hidden, tr.heads, tr.layers, tr.arch = params["hidden"], params["heads"], params["layers"], params["arch"]
-    tr.cls, tr.tokenization, tr.tfg = params["cls"], params["tokenization"], tfg
+    tr.cls, tr.tokenization, tr.notation, tr.tfg = params["cls"], params["tokenization"], params["notation"], tfg
     tr.tok_to_id = {t: i for i, t in enumerate(vocab)}
     tr.pad_id, tr.mask_id = vocab.index(PAD_TOKEN), tr.tok_to_id.get(MASK_TOKEN)
     tr.mlm_prob = params.get("args", {}).get("mlm_prob", tr.DEFAULT_MLM_PROB)
@@ -158,7 +160,7 @@ def predicate_loss(params, state_dict, vocab, pred_tokens, indices, seed, device
     # predicates (BERT-style models; the masks only depend on `seed` and on the tokenized formulas, so models with
     # the same tokenization see the same masks) or the next tokens that are predicates (GPT-style models).
     set_model_globals(params, state_dict, vocab)
-    lengths = [len(tokenize(str(tfg.form_le(i, 0, [])), tr.tokenization)) for i in indices]
+    lengths = [len(tokenize(formula_string(tfg.form_le(i, 0, []), tr.notation), tr.tokenization)) for i in indices]
     length = max(lengths) + len(special_tokens(tr.arch, tr.cls))
     if length > tr.max_len:
         raise ValueError(f"Formulas of {length} tokens are longer than the maximum length of the model ({tr.max_len}).")
@@ -200,7 +202,7 @@ def world_knowledge(models, preds, n_sentences, seed, device):
         with open(DATASET_DIR / ds / "dev_t.pkl", "rb") as f:
             indices = pickle.load(f)[:n_sentences]
         for name, (m_params, state_dict, vocab, _) in models.items():
-            tokens = predicate_tokens(preds, m_params["tokenization"])
+            tokens = predicate_tokens(preds, m_params["tokenization"], m_params["notation"])
             loss[name][ds] = predicate_loss(m_params, state_dict, vocab, tokens, indices, seed, device)
     advantage = {}
     for ds in datasets:
@@ -414,7 +416,7 @@ def main():
         own = ds_worlds[0]
         own_index = worlds.index(own) if own in worlds else None
         M_own, groups = merge_indistinguishable(extension_matrix(own, preds, domain), domain)
-        tokens = predicate_tokens(preds, params["tokenization"])
+        tokens = predicate_tokens(preds, params["tokenization"], params["notation"])
         res = {"checkpoint": checkpoint.name, "dataset": params["dataset_folder"], "world": own_index,
                "n_distinguishable": int(M_own.shape[1]), "trained": {}, "untrained": {}}
         for kind, E in predicate_vectors(state_dict, vocab, tokens).items():

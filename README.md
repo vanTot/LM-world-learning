@@ -35,7 +35,7 @@ Example (FOL):
 python tf_generation_fol.py --number_id 6 --number_vr 2 --number_pr 16 --min_arity 1 --max_arity 1 \
     --min_depth 3 --max_depth 6 --corpus_size 20000 --n_worlds 4 --folder_name u0
 python training.py --logic fol --dataset_folder u0 --epochs 30
-python individuals_from_embeddings.py --models 128bs_30e_128hl_4h_2l_fol_seed0_u0
+python individuals_from_embeddings.py --models 128bs_30e_128hl_4h_2l_polish_fol_seed0_u0
 ```
 
 ## Worlds and formulas
@@ -51,8 +51,15 @@ python individuals_from_embeddings.py --models 128bs_30e_128hl_4h_2l_fol_seed0_u
   - there are no constants and no equality;
   - only closed formulas are generated: an atom only uses variables bound by an enclosing quantifier, and a quantifier
     can bind a fresh variable or rebind (shadow) one that is already bound.
-- **Strings:** formulas are written fully bracketed, as produced by the `__str__` methods of `classes.py` (PL) and
-  `classes_fol.py` (FOL), e.g. `(∃a(A(a)∧(¬B(a))))`.
+- **Strings:** the language models see formulas in one of two notations (`training.py --notation`):
+  - `polish` (default): prefix notation, without brackets or commas, e.g. `∃a∧Aa¬Bab`. It is unambiguous because the
+    arity of each predicate is fixed and all names are one character long. Strings are about half as long.
+  - `infix`: fully bracketed, as produced by the `__str__` methods of `classes.py` (PL) and `classes_fol.py` (FOL),
+    e.g. `(∃a(A(a)∧(¬B(a,b))))`. Models trained before `--notation` existed use this notation.
+
+  The notation only matters for the language models: datasets store formulas as indices (below), so the same dataset
+  can be used with either notation, and the analyses that compute positions in formulas (the unique-witness filters)
+  use the infix string, converted when needed (`common.position_map`).
 - **Depth:** an atom (or a letter) has depth 1; `¬φ` and `∃xφ` have depth 1 + depth(φ); `φ∧ψ` has depth
   1 + max(depth φ, depth ψ).
 
@@ -112,9 +119,9 @@ alternative world) and `dev_data.pkl` (FOL, `filter_uw_fol.py` / `filter_uw_fol2
 `training.py` trains a small transformer language model on the `train` formulas of a dataset.
 
 - **Input:**
-  - the indices are turned back into strings, which are split into tokens by `--tokenization`: `char` (default, one
-    token per character), `bigram` (overlapping character pairs) or `bigram2` (non-overlapping pairs; an odd last
-    character is padded with `_`);
+  - the indices are turned back into strings in the notation `--notation` (`polish` by default, or `infix`), which
+    are split into tokens by `--tokenization`: `char` (default, one token per character), `bigram` (overlapping
+    character pairs) or `bigram2` (non-overlapping pairs; an odd last character is padded with `_`);
   - the vocabulary contains the special tokens, then the logical symbols and the letters of the language (or all their
     pairs); it is saved with the model (`vocab.pkl`).
 - **Architectures** (`--arch`):
@@ -137,7 +144,8 @@ alternative world) and `dev_data.pkl` (FOL, `filter_uw_fol.py` / `filter_uw_fol2
   - each epoch without improvement halves the learning rate;
   - training stops after `--patience` (default 5) such epochs, or after `--epochs` epochs (default 10).
 - **Output:** `model/<name>/`, where the name encodes the main hyperparameters, e.g.
-  `128bs_30e_128hl_4h_2l_fol_seed0_u0`. It contains:
+  `128bs_30e_128hl_4h_2l_polish_fol_seed0_u0` (Polish-notation models are marked `_polish`, so that they cannot
+  overwrite the infix models trained before Polish notation became the default). It contains:
   - `epoch_<k>.pt`: a checkpoint per epoch;
   - `history.pkl`: the losses and the best epoch (`--epoch best` in the analysis scripts);
   - `params.pkl`: the model parameters and all the command-line arguments;
@@ -169,8 +177,9 @@ alternative world) and `dev_data.pkl` (FOL, `filter_uw_fol.py` / `filter_uw_fol2
   bound variable. `filter_uw_fol2.py` works per variable occurrence instead: it keeps the occurrences such that
   exactly one individual keeps the formula true when it replaces this occurrence only. Both write
   `dataset/<name>/dev_data.pkl`.
-- `plot_convar_fol.py`: t-SNE of the hidden states at these positions, colored by the witness. For GPT-style models,
-  the hidden state at a variable only depends on what precedes it.
+- `plot_convar_fol.py`: t-SNE of the hidden states at these positions, colored by the witness (char tokenization;
+  the positions are converted to the model's notation). For GPT-style models, the hidden state at a variable only
+  depends on what precedes it.
 
 ### Individuals in the predicate encodings (FOL)
 
@@ -183,7 +192,8 @@ Do the individuals of the world show up in the static encodings of the unary pre
     out, as a function of the number of predicates applied to the same variable, and with the sets of predicates
     actually applied together in the training sentences.
 - `individuals_from_embeddings.py --models <model> [<model> ...]` tests whether the input embedding (or output vector)
-  of each unary predicate is close to the sum of one vector per individual of its extension (E ≈ b + M W).
+  of each unary predicate is close to the sum of one vector per individual of its extension (E ≈ b + M W). It needs
+  a token per predicate: char tokenization (or bigram in infix notation, with the token `A(`).
   - **Check first** that the models know their world: on the true sentences of each dataset, the model trained on it
     should predict the predicates better than models trained on other worlds.
   - **Score:** leave-one-predicate-out R² of the regression of the vectors on the extensions.
@@ -209,6 +219,6 @@ The tests check, among other things:
 - that the enumerations are bijections, by comparison with a brute-force enumeration;
 - the semantics of the formulas;
 - the unique-witness filters;
-- the vocabularies and tokenizations;
+- the vocabularies, notations and tokenizations (including that Polish strings parse back to the formulas);
 - the training objectives of both architectures;
 - the analyses of `unary_worlds.py` and `individuals_from_embeddings.py`, on synthetic data.

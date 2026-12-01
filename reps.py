@@ -16,11 +16,11 @@ def infer_arch_from_state_dict(state_dict):
 
 
 def build_vocab(logic, use_cls, tokenization="char",
-                 number_pl=None, number_pr=None, number_vr=None, arch="bert"):
+                 number_pl=None, number_pr=None, number_vr=None, arch="bert", notation="infix"):
     # builds the same vocab training.py would have built for this logic/tokenization
     letters = common.vocab_letters(logic, number_pl=number_pl, number_pr=number_pr, number_vr=number_vr)
 
-    vocab = common.build_vocab(logic, use_cls, tokenization, letters, arch=arch)
+    vocab = common.build_vocab(logic, use_cls, tokenization, letters, arch=arch, notation=notation)
     tok_to_id = {tok: i for i, tok in enumerate(vocab)}
     return vocab, tok_to_id, letters
 
@@ -48,7 +48,7 @@ def main():
     t_folder_name, cls_model = model_params["dataset_folder"], model_params["cls"]
     hidden, heads, layers = model_params["hidden"], model_params["heads"], model_params["layers"]
     tokenization, logic = model_params["tokenization"], model_params["logic"]
-    arch = model_params["arch"]
+    arch, notation = model_params["arch"], model_params["notation"]
 
     # pick the generator module that matches how this model was trained
     if logic == "pl":
@@ -140,7 +140,7 @@ def main():
 
     vocab, tok_to_id, letters = build_vocab(
         logic, cls_model, tokenization,
-        number_pl=number_pl, number_pr=number_pr, number_vr=number_vr, arch=arch
+        number_pl=number_pl, number_pr=number_pr, number_vr=number_vr, arch=arch, notation=notation
     )
 
     if len(vocab) != vocab_size_ckpt:
@@ -150,7 +150,7 @@ def main():
         )
     check_saved_vocab(model_folder, vocab)
 
-    print(f"logic={logic} arch={arch} model: hidden={hidden} layers={layers} max_len={max_len} "
+    print(f"logic={logic} arch={arch} notation={notation} model: hidden={hidden} layers={layers} max_len={max_len} "
           f"vocab_size={vocab_size_ckpt} cls_model={cls_model} heads={heads}")
 
     # populate train.py's module-level globals so its EncoderTransformer/encode/
@@ -168,6 +168,7 @@ def main():
     tr.vocab = vocab
     tr.letters = letters
     tr.tokenization = tokenization
+    tr.notation = notation  # (read by encode)
     tr.tfg = tfg  # training.py's encode()/true_le()/false_le() read this global directly
 
     model = tr.EncoderTransformer()
