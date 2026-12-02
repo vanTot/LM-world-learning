@@ -140,10 +140,19 @@ alternative world) and `dev_data.pkl` (FOL, `filter_uw_fol.py` / `filter_uw_fol2
   - `bert` (default): bidirectional attention, masked-language-model objective; each token is masked with probability
     `--mlm_prob` (default 0.15) and predicted. `--cls` adds a `[CLS]` token at the beginning of each formula.
   - `gpt`: causal attention, next-token objective; each formula is framed by `[BOS]` and `[EOS]`.
+  - `electra`: replaced-token detection (Clark et al., 2020), bidirectional attention.
+    - A generator, a smaller masked LM (hidden size `--gen_hidden`, default `--hidden` / 2; same layers and heads),
+      predicts the masked tokens (`--mlm_prob`). Each masked token is replaced by a token sampled from its
+      prediction (never a special token).
+    - The model itself, the discriminator, predicts for every token of the formula whether it was replaced. A sampled
+      token identical to the original one counts as original. Its output layer has a single output (the logit of
+      "replaced").
+    - Loss: generator loss + `--disc_weight` (default 50) × discriminator loss; both networks are trained together.
+      They don't share their embeddings, so the discriminator's embeddings only come from its own objective.
 - **Network:**
   - learned token and position embeddings, then a `torch.nn.TransformerEncoder` with `--layers` layers (default 2),
     hidden size `--hidden` (default 128), `--heads` attention heads (default 4) and feed-forward size 4 × hidden;
-  - a linear output layer, not tied to the input embeddings;
+  - a linear output layer, not tied to the input embeddings (`electra`: one output per position);
   - the maximum length is the length of the longest formula of the dataset.
 - **Training data per epoch:** `len(train)` formulas drawn with replacement, uniformly, or, with `--r_bias`
   (**reporting bias**), with probabilities proportional to `probs ^ --bias_power`: sentences true in every world have
@@ -152,13 +161,15 @@ alternative world) and `dev_data.pkl` (FOL, `filter_uw_fol.py` / `filter_uw_fol2
 - **Optimization:** AdamW, learning rate `--lr` (default 3e-3), batch size `--batch_size` (default 128), seed `--seed`
   (initialization and sampling).
 - **Early stopping:**
-  - after each epoch, the loss is computed on `dev_t`, with masks drawn once for all the epochs;
+  - after each epoch, the loss is computed on `dev_t`, with masks drawn once for all the epochs (`electra`: the
+    combined loss, with the replacements sampled with the same seed at each epoch);
   - each epoch without improvement halves the learning rate;
   - training stops after `--patience` (default 5) such epochs, or after `--epochs` epochs (default 10).
 - **Output:** `model/<name>/`, where the name encodes the main hyperparameters, e.g.
-  `128bs_30e_128hl_4h_2l_polish_fol_seed0_u0` (Polish-notation models are marked `_polish`, so that they cannot
+  `128bs_30e_128hl_4h_2l_polish_fol_seed0_u0` (`_gpt` and `_electra` mark the architecture; Polish-notation models are marked `_polish`, so that they cannot
   overwrite the infix models trained before Polish notation became the default). It contains:
-  - `epoch_<k>.pt`: a checkpoint per epoch;
+  - `epoch_<k>.pt`: a checkpoint per epoch (`electra`: of the discriminator; the generator's are in
+    `generator_epoch_<k>.pt`);
   - `history.pkl`: the losses and the best epoch (`--epoch best` in the analysis scripts);
   - `params.pkl`: the model parameters and all the command-line arguments;
   - `vocab.pkl`, `loss_plot.png`.
@@ -252,6 +263,6 @@ The tests check, among other things:
 - the semantics of the formulas;
 - the unique-witness filters;
 - the vocabularies, notations and tokenizations (including that Polish strings parse back to the formulas);
-- the training objectives of both architectures;
+- the training objectives of the three architectures;
 - the analyses of `unary_worlds.py` and `individuals_from_embeddings.py`, on synthetic data;
 - the log-probabilities and pseudo-log-likelihoods of `minimal_pairs.py`, against a naive computation.

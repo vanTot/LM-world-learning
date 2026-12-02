@@ -109,7 +109,7 @@ class TestArchitectures(unittest.TestCase):
         a = torch.tensor([[1, 5, 6, 7, 8, 9, 2]])
         b = a.clone()
         b[0, 4] = 10  # change the token at position 4
-        for arch, causal in (("gpt", True), ("bert", False)):
+        for arch, causal in (("gpt", True), ("bert", False), ("electra", False)):
             ha, hb = self.hidden_states(arch, a), self.hidden_states(arch, b)
             self.assertEqual(torch.allclose(ha[0, :4], hb[0, :4]), causal, arch)  # earlier positions
             self.assertFalse(torch.allclose(ha[0, 4:], hb[0, 4:]), arch)  # this and later positions
@@ -126,6 +126,76 @@ class TestArchitectures(unittest.TestCase):
         losses = [tr.train_step(ids, mask) for _ in range(30)]
         self.assertTrue(all(l == l for l in losses))  # no NaN
         self.assertLess(losses[-1], losses[0] / 2)
+
+
+@unittest.skipIf(torch is None, "torch not installed")
+class TestElectra(unittest.TestCase):
+    def setUp(self):
+        import training as tr
+        import tf_generation as tfg
+        from common import build_vocab
+        self.tr = tr
+        tfg.setup(4, 3, {"a", "c"}, [])
+        self.vocab = build_vocab("pl", False, "char", tfg.letters, arch="electra")
+        tr.tfg, tr.tokenization, tr.cls, tr.arch = tfg, "char", False, "electra"
+        tr.tok_to_id = {t: i for i, t in enumerate(self.vocab)}
+        tr.vocab_size, tr.hidden, tr.heads, tr.layers, tr.max_len = len(self.vocab), 16, 2, 2, 30
+        tr.pad_id, tr.mask_id = self.vocab.index("[PAD]"), self.vocab.index("[MASK]")
+        tr.loss_fn = torch.nn.CrossEntropyLoss(ignore_index=tr.IGNORE_INDEX)
+        tr.disc_weight, tr.mlm_prob = 50.0, 0.3
+        batch = [tr.encode(i, 30) for i in range(0, 40, 3)]
+        self.ids, self.mask = torch.tensor([b[0] for b in batch]), torch.tensor([b[1] for b in batch])
+
+    def tearDown(self):
+        self.tr.arch, self.tr.mlm_prob, self.tr.generator = "bert", self.tr.DEFAULT_MLM_PROB, None
+
+    def test_replacements_and_labels(self):
+        # a generator that prefers the special tokens, then the letter "a": the masked tokens become "a" (special
+        # tokens are never sampled), and exactly the changed tokens are labeled as replaced
+        tr = self.tr
+        a = tr.tok_to_id["a"]
+        seen = {}
+
+        class Generator(torch.nn.Module):
+            def forward(self, ids, mask):
+                logits = torch.full(ids.shape + (tr.vocab_size,), -50.0)
+                logits[..., [tr.pad_id, tr.mask_id]] = 50.0
+                logits[..., a] = 0.0
+                return None, logits
+
+        class Discriminator(torch.nn.Module):
+            def forward(self, ids, mask):
+                seen["input"] = ids.clone()
+                return None, torch.zeros(ids.shape + (1,))
+
+        tr.generator, tr.model = Generator(), Discriminator()
+        torch.manual_seed(0)
+        masked, labels = tr.mask_tokens(self.ids, self.mask)
+        _, disc_loss = tr.electra_losses(self.ids, self.mask, masked, labels)
+        is_masked = labels != tr.IGNORE_INDEX
+        expected = torch.where(is_masked, torch.full_like(self.ids, a), self.ids)
+        self.assertTrue(torch.equal(seen["input"], expected))
+        self.assertTrue(is_masked.any() and (is_masked & (self.ids == a)).any())  # (some sampled tokens are original)
+        # with zero logits, the loss is log 2 whatever the labels: check the labels with logits of the right sign
+        replaced = (expected != self.ids) & self.mask.bool()
+        tr.model = type("D", (torch.nn.Module,), {"forward": lambda self_, ids, mask:
+                                                   (None, (replaced.float() * 2 - 1).unsqueeze(-1) * 30)})()
+        _, disc_loss = tr.electra_losses(self.ids, self.mask, masked, labels)
+        self.assertLess(disc_loss.item(), 1e-6)
+
+    def test_train_step(self):
+        tr = self.tr
+        torch.manual_seed(0)
+        tr.model = tr.EncoderTransformer()
+        tr.generator = tr.EncoderTransformer(hidden_size=8, out_size=tr.vocab_size)
+        self.assertEqual(tr.model.mlm_head.out_features, 1)  # (the discriminator's head)
+        self.assertEqual(tr.generator.tok_emb.embedding_dim, 8)
+        tr.optimizer = torch.optim.AdamW(list(tr.model.parameters()) + list(tr.generator.parameters()), lr=3e-3)
+        losses = [tr.train_step(self.ids, self.mask) for _ in range(150)]
+        self.assertTrue(all(l == l for l in losses if l is not None))  # no NaN
+        # (noisy: new masks and replacements at each step)
+        first, last = [l for l in losses[:20] if l is not None], [l for l in losses[-20:] if l is not None]
+        self.assertLess(sum(last) / len(last), 0.7 * sum(first) / len(first))
 
 
 @unittest.skipIf(torch is None, "torch not installed")

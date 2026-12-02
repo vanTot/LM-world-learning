@@ -23,7 +23,9 @@ def reps_folder(model, epoch, rep_type, dataset_folder):
 # all the command-line arguments of training.py); older versions stored a tuple of these values, in this order.
 MODEL_PARAM_KEYS = ("dataset_folder", "cls", "batch_size", "epochs", "hidden", "heads", "layers", "r_bias",
                     "tokenization", "logic", "arch", "notation")
-ARCHS = ("bert", "gpt")  # masked LM with bidirectional attention / next-token LM with causal attention
+# masked LM with bidirectional attention / next-token LM with causal attention / replaced-token detection with
+# bidirectional attention (the discriminator of ELECTRA; same vocabulary as BERT-style models)
+ARCHS = ("bert", "gpt", "electra")
 
 
 def normalize_model_params(params):
@@ -146,7 +148,7 @@ def build_vocab(logic, use_cls, tokenization, letters, arch="bert", notation="in
     # Returns the vocabulary (list of tokens; a token's id is its index) of a model.
     # letters: the predicate/variable or propositional letters of the formulas
     alphabet = symbols(logic, notation) + list(letters)
-    if arch == "bert":
+    if arch in ("bert", "electra"):
         vocab = ([CLS_TOKEN] if use_cls else []) + [PAD_TOKEN, MASK_TOKEN]
     elif arch == "gpt":
         if use_cls:

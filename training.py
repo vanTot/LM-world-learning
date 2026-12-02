@@ -13,7 +13,8 @@ from common import (DATASET_DIR, MODEL_DIR, vocab_letters, MODEL_PARAM_KEYS, CLS
                     special_tokens, formula_string)
 
 number_pl = None
-arch = "bert"  # "bert": masked LM, bidirectional attention; "gpt": next-token LM, causal attention
+arch = "bert"  # "bert": masked LM, bidirectional attention; "gpt": next-token LM, causal attention; "electra":
+# replaced-token detection (a discriminator, bidirectional attention, trained with a small masked-LM generator)
 notation = "infix"  # how formulas are written (see common.NOTATIONS); set from --notation in main()
 cls = None
 letters = []
@@ -33,6 +34,10 @@ dataset = None
 dataloader = None
 dev_dataset = None
 dev_dataloader = None
+generator = None  # ELECTRA: the generator (the discriminator is `model`)
+gen_hidden = None  # ELECTRA: hidden size of the generator
+disc_weight = None  # ELECTRA: weight of the discriminator loss
+dev_details = {}  # ELECTRA: the generator and discriminator dev losses of the last eval_loss
 history = []
 best_dev_loss = None
 best_epoch = None
@@ -42,6 +47,7 @@ IGNORE_INDEX = -100
 
 DEFAULT_LR = 3e-3  # learning rate of AdamW (--lr)
 DEFAULT_MLM_PROB = 0.15  # probability for each (non-padding, non-[CLS]) token to be masked (--mlm_prob)
+DEFAULT_DISC_WEIGHT = 50.0  # ELECTRA: weight of the discriminator loss (--disc_weight), as in Clark et al. (2020)
 mlm_prob = DEFAULT_MLM_PROB  # set from --mlm_prob in main()
 
 def formula_text(i, t=True):
@@ -65,13 +71,18 @@ def seq_len(s):
 
 # model
 class EncoderTransformer(nn.Module):
-  def __init__(self):
+  # The language model (for ELECTRA: the discriminator, whose head gives at each position the logit of "this token
+  # was replaced"). hidden_size, out_size: for the ELECTRA generator (default: those of the model).
+  def __init__(self, hidden_size=None, out_size=None):
     super().__init__()
-    self.tok_emb = nn.Embedding(vocab_size, hidden, padding_idx=pad_id) 
-    self.pos_emb = nn.Embedding(max_len, hidden) 
-    encoder_layer = nn.TransformerEncoderLayer(d_model=hidden, nhead=heads, dim_feedforward=hidden*4,batch_first=True) 
+    h = hidden if hidden_size is None else hidden_size
+    if out_size is None:
+        out_size = 1 if arch == "electra" else vocab_size
+    self.tok_emb = nn.Embedding(vocab_size, h, padding_idx=pad_id)
+    self.pos_emb = nn.Embedding(max_len, h)
+    encoder_layer = nn.TransformerEncoderLayer(d_model=h, nhead=heads, dim_feedforward=h*4,batch_first=True)
     self.encoder = nn.TransformerEncoder(encoder_layer,num_layers=layers)
-    self.mlm_head = nn.Linear(hidden, vocab_size)  # (for GPT-style models: predicts the next token)
+    self.mlm_head = nn.Linear(h, out_size)  # (for GPT-style models: predicts the next token)
     self.causal = (arch == "gpt")  # (not a parameter: the checkpoints of both architectures have the same structure)
 
   def forward(self, input_ids, attention_mask):
@@ -114,6 +125,30 @@ def inputs_and_labels(input_ids, attention_mask):
         return input_ids, next_token_labels(input_ids, attention_mask)
     return mask_tokens(input_ids, attention_mask)
 
+def electra_losses(input_ids, attention_mask, masked_input, labels, rng=None):
+    # ELECTRA (Clark et al., 2020): the generator, a small masked LM, predicts the masked tokens; each one is replaced
+    # by a token sampled from its prediction (special tokens excluded); the discriminator (`model`) then predicts,
+    # for each token of the formula (not padding nor [CLS]), whether it was replaced (a sampled token identical to
+    # the original one counts as original). No gradient flows from the discriminator to the generator through the
+    # sampling. Returns (generator loss, discriminator loss).
+    # rng: a torch.Generator for the sampling (default: the global one)
+    _, gen_logits = generator(masked_input, attention_mask)
+    gen_loss = loss_fn(gen_logits.view(-1, vocab_size), labels.view(-1))
+    masked = labels != IGNORE_INDEX
+    with torch.no_grad():
+        logits = gen_logits[masked].float()
+        logits[:, [tok_to_id[t] for t in (PAD_TOKEN, MASK_TOKEN, CLS_TOKEN) if t in tok_to_id]] = float("-inf")
+        sampled = torch.multinomial(torch.softmax(logits, -1), 1, generator=rng).squeeze(-1)
+        corrupted = input_ids.clone()
+        corrupted[masked] = sampled
+        replaced = (corrupted != input_ids).float()
+        judged = attention_mask.bool()
+        if cls:
+            judged[:, 0] = False
+    _, disc_logits = model(corrupted, attention_mask)
+    disc_loss = nn.functional.binary_cross_entropy_with_logits(disc_logits.squeeze(-1)[judged], replaced[judged])
+    return gen_loss, disc_loss
+
 def train_step(input_ids, attention_mask):
     masked_input, labels = inputs_and_labels(input_ids, attention_mask)
     if not (labels != IGNORE_INDEX).any():
@@ -122,8 +157,12 @@ def train_step(input_ids, attention_mask):
         # make the epoch's train loss NaN, so skip this batch
         # (in eval_loss, a NaN dev loss would also count as "no improvement", halving the lr)
         return None
-    _, logits = model(masked_input, attention_mask)
-    loss = loss_fn(logits.view(-1, vocab_size), labels.view(-1))
+    if arch == "electra":
+        gen_loss, disc_loss = electra_losses(input_ids, attention_mask, masked_input, labels)
+        loss = gen_loss + disc_weight * disc_loss
+    else:
+        _, logits = model(masked_input, attention_mask)
+        loss = loss_fn(logits.view(-1, vocab_size), labels.view(-1))
     optimizer.zero_grad()
     loss.backward()
     optimizer.step()
@@ -144,7 +183,12 @@ class FormulaDataset(torch.utils.data.Dataset):
         return torch.tensor(ids), torch.tensor(mask), idx
 
 # training
-def eval_loss(dataloader):
+def eval_loss(dataloader, seed=0):
+    # mean loss over the batches (masked input, labels, attention mask) of `dataloader`; ELECTRA: batches (input,
+    # masked input, labels, attention mask), loss = generator loss + disc_weight * discriminator loss, with the
+    # sampling of the replacements seeded with `seed` (the components are stored in dev_details)
+    if arch == "electra":
+        return electra_eval_loss(dataloader, seed)
     model.eval()
     total_loss = 0.0
     n_batches = 0
@@ -161,6 +205,28 @@ def eval_loss(dataloader):
             n_batches += 1
     model.train()
     return total_loss / n_batches
+
+
+def electra_eval_loss(dataloader, seed):
+    model.eval()
+    generator.eval()
+    rng = torch.Generator(device=device).manual_seed(seed)
+    gen_total = disc_total = 0.0
+    n_batches = 0
+    with torch.no_grad():
+        for batch_input_ids, batch_masked_input, batch_labels, batch_attention_mask in dataloader:
+            if not (batch_labels != IGNORE_INDEX).any():
+                continue
+            gen_loss, disc_loss = electra_losses(batch_input_ids.to(device), batch_attention_mask.to(device),
+                                                 batch_masked_input.to(device), batch_labels.to(device), rng)
+            gen_total += gen_loss.item()
+            disc_total += disc_loss.item()
+            n_batches += 1
+    model.train()
+    generator.train()
+    dev_details.clear()
+    dev_details.update(gen=gen_total / n_batches, disc=disc_total / n_batches)
+    return (gen_total + disc_weight * disc_total) / n_batches
 
 
 def main():
@@ -180,12 +246,17 @@ def main():
     parser.add_argument("--seed", type=int, default=0, help="seed for model init and sampling")
     parser.add_argument("--patience", type=int, default=5, help="stop after this many consecutive epochs with no dev loss improvement; halves lr on each bad epoch")
     parser.add_argument("--tokenization", choices=TOKENIZATIONS, default="char") 
-    parser.add_argument("--arch", choices=ARCHS, default="bert", help="bert: masked LM with bidirectional attention; gpt: next-token LM with causal attention")
+    parser.add_argument("--arch", choices=ARCHS, default="bert", help="bert: masked LM with bidirectional attention; gpt: next-token LM with causal attention; electra: replaced-token detection, with a learned generator")
     parser.add_argument("--notation", choices=NOTATIONS, default=DEFAULT_NOTATION,
                         help="polish: prefix notation without brackets nor commas, e.g. ∃a∧Aa¬Bab; "
                              "infix: fully bracketed, e.g. (∃a(A(a)∧(¬B(a,b))))")
     parser.add_argument("--lr", type=float, default=DEFAULT_LR, help="initial learning rate of AdamW (halved on each epoch without dev loss improvement)")
     parser.add_argument("--mlm_prob", type=float, default=DEFAULT_MLM_PROB, help="probability for each token to be masked")
+    parser.add_argument("--gen_hidden", type=int, default=None,
+                        help="electra: hidden size of the generator (default: hidden // 2); same number of layers and "
+                             "heads as the discriminator")
+    parser.add_argument("--disc_weight", type=float, default=DEFAULT_DISC_WEIGHT,
+                        help="electra: weight of the discriminator loss (the generator loss has weight 1)")
     args = parser.parse_args()
     if not args.lr > 0:
         parser.error("--lr must be positive")
@@ -195,11 +266,19 @@ def main():
         parser.error("--cls is not supported with --arch gpt ([CLS] would only see itself; use the last position)")
     if args.arch == "gpt" and args.mlm_prob != DEFAULT_MLM_PROB:
         parser.error("--mlm_prob does not apply to --arch gpt (no masking)")
+    if args.arch != "electra" and (args.gen_hidden is not None or args.disc_weight != DEFAULT_DISC_WEIGHT):
+        parser.error("--gen_hidden and --disc_weight only apply to --arch electra")
+    if args.arch == "electra":
+        if args.gen_hidden is None:
+            args.gen_hidden = args.hidden // 2
+        if args.gen_hidden <= 0 or args.gen_hidden % args.heads:
+            parser.error("--gen_hidden must be a positive multiple of --heads")
 
     torch.manual_seed(args.seed)
     random.seed(args.seed)
 
     global hidden, heads, layers, idx_t, dev_t, number_pl, cls, max_len, vocab, letters, tok_to_id, vocab_size, pad_id, mask_id, tokenization, tfg, mlm_prob, arch, notation
+    global generator, gen_hidden, disc_weight
 
     folder = DATASET_DIR / args.dataset_folder
 
@@ -213,6 +292,8 @@ def main():
     hidden = args.hidden
     heads = args.heads
     layers = args.layers
+    gen_hidden = args.gen_hidden
+    disc_weight = args.disc_weight
 
     # Import the right generator module based on logic
     logic = args.logic
@@ -288,7 +369,11 @@ def main():
     # create model, optimizer and loss function
     global model, optimizer, loss_fn, dataloader, device, dataset, dev_dataset, dev_dataloader
     model = EncoderTransformer()
-    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
+    trained = list(model.parameters())
+    if arch == "electra":
+        generator = EncoderTransformer(hidden_size=gen_hidden, out_size=vocab_size)
+        trained += list(generator.parameters())
+    optimizer = torch.optim.AdamW(trained, lr=args.lr)
     loss_fn = nn.CrossEntropyLoss(ignore_index=IGNORE_INDEX)
 
     dataset = FormulaDataset(idx_t, max_len)
@@ -307,6 +392,8 @@ def main():
         torch.cuda.set_per_process_memory_fraction(0.5, device=0)
 
     model = model.to(device)
+    if generator is not None:
+        generator = generator.to(device)
 
     sampler = WeightedRandomSampler(weights=probs_t, num_samples=len(dataset), replacement=True)
     dataloader = DataLoader(dataset, batch_size=batch_size, sampler=sampler)
@@ -320,7 +407,10 @@ def main():
     with torch.no_grad():
         for batch_input_ids, batch_attention_mask, _ in dev_dataloader_raw:
             masked_input, labels = inputs_and_labels(batch_input_ids, batch_attention_mask)
-            fixed_dev_batches.append((masked_input, labels, batch_attention_mask))
+            if arch == "electra":
+                fixed_dev_batches.append((batch_input_ids, masked_input, labels, batch_attention_mask))
+            else:
+                fixed_dev_batches.append((masked_input, labels, batch_attention_mask))
 
     # wrap it as something eval_loss can iterate the same way every time
     dev_dataloader = fixed_dev_batches
@@ -329,6 +419,12 @@ def main():
     suffix = ""
     if args.arch == "gpt":
         suffix += "_gpt"
+    if args.arch == "electra":
+        suffix += "_electra"
+        if args.gen_hidden != args.hidden // 2:
+            suffix += f"_gh{args.gen_hidden}"
+        if args.disc_weight != DEFAULT_DISC_WEIGHT:
+            suffix += f"_dw{args.disc_weight:g}"
     if notation == "polish":
         # (the notation of the models trained before Polish notation became the default is infix; the folders of
         # Polish-notation models are marked, so that they cannot overwrite these models)
@@ -378,11 +474,15 @@ def main():
             total_loss += loss
             n_batches += 1
         train_loss = total_loss / n_batches
-        dev_loss = eval_loss(dev_dataloader)
+        dev_loss = eval_loss(dev_dataloader, args.seed)
         history.append((epoch, train_loss, dev_loss))
-        print(f"epoch {epoch+1}/{epochs}  train_loss={train_loss:.4f}  dev_loss={dev_loss:.4f}")
+        details = (f"  (generator {dev_details['gen']:.4f}, discriminator {dev_details['disc']:.4f})"
+                   if arch == "electra" else "")
+        print(f"epoch {epoch+1}/{epochs}  train_loss={train_loss:.4f}  dev_loss={dev_loss:.4f}{details}")
 
         torch.save(model.state_dict(), out_dir / f"epoch_{epoch + 1}.pt")
+        if generator is not None:  # (not matched by the "epoch_*.pt" pattern of the checkpoints of the model)
+            torch.save(generator.state_dict(), out_dir / f"generator_epoch_{epoch + 1}.pt")
 
         if dev_loss < best_dev_loss - 1e-3:
             best_dev_loss = dev_loss
