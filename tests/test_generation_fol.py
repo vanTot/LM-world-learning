@@ -111,6 +111,47 @@ class TestFOLEnumeration(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     tff.load_worlds(d, *bad)
 
+    def test_reference_worlds(self):
+        import subprocess, sys
+        preds = [P("A", 1), P("B", 1), P("C", 2)]
+        dist = {"prop_tf": 0.34, "prop_spread": False}
+        state = random.getstate()
+        ref = tff.reference_worlds(preds, list(range(4)), 20, dist, 3, None)
+        self.assertEqual(random.getstate(), state)  # (the global generator is not used)
+        self.assertEqual(len(set(ref)), 20)
+        for w in ref:
+            self.assertEqual({pred: len(t) for pred, t in w}, {P("A", 1): 1, P("B", 1): 1, P("C", 2): 5})
+        self.assertNotIn(ref[0], tff.reference_worlds(preds, list(range(4)), 20, dist, 3, ref[0]))
+        self.assertNotEqual(ref, tff.reference_worlds(preds, list(range(4)), 20, dist, 4, None))
+        # the same worlds in another process (the hashes of strings, hence the order of sets, change between runs)
+        code = ("import tf_generation_fol as t; from classes_fol import P; "
+                "w = t.reference_worlds([P('A', 1), P('B', 1), P('C', 2)], list(range(4)), 20, "
+                "{'prop_tf': 0.34, 'prop_spread': False}, 3, None); "
+                "print([sorted((p._name, sorted(x)) for p, x in v) for v in w])")
+        outs = {subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True,
+                               env={"PYTHONHASHSEED": str(h), "PATH": ""}).stdout for h in (1, 2)}
+        self.assertEqual(len(outs), 1)
+        self.assertEqual(outs.pop().strip(), str([sorted((p._name, sorted(x)) for p, x in v) for v in ref]))
+
+    def test_world_distribution(self):
+        import pickle, tempfile
+        from pathlib import Path
+        from argparse import Namespace
+        args = Namespace(prop_tf=0.2, prop_spread=True, worlds_from=None)
+        self.assertEqual(tff.world_distribution(args), {"prop_tf": 0.2, "prop_spread": True})
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            reuse = Namespace(prop_tf=0.5, prop_spread=False, worlds_from="src")
+            pickle.dump({"args": {"prop_tf": 0.34, "prop_spread": False, "worlds_from": None}},
+                        open(d / "params.pkl", "wb"))
+            self.assertEqual(tff.world_distribution(reuse, d), {"prop_tf": 0.34, "prop_spread": False})
+            pickle.dump({"world_distribution": {"prop_tf": 0.1, "prop_spread": False},
+                         "args": {"prop_tf": 0.5, "worlds_from": "other"}}, open(d / "params.pkl", "wb"))
+            self.assertEqual(tff.world_distribution(reuse, d), {"prop_tf": 0.1, "prop_spread": False})
+            pickle.dump({"args": {"prop_tf": 0.5, "worlds_from": "other"}}, open(d / "params.pkl", "wb"))
+            with self.assertRaises(ValueError):
+                tff.world_distribution(reuse, d)
+
     def test_depth_of(self):
         def depth(s):  # depth of a formula string (an atom "A(a)" has depth 1)
             d = m = 0

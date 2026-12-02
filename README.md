@@ -77,6 +77,12 @@ python individuals_from_embeddings.py --models 128bs_30e_128hl_4h_2l_polish_fol_
   existing dataset, with its world k as the actual world (0: its actual world, i: its alternative world i − 1) and the
   others as alternative worlds. Datasets generated this way from the same dataset differ only by their actual world,
   so the models trained on them can be compared.
+- **FOL, reference worlds:** with `--n_ref_worlds N`, the informativeness of the training formulas (`probs.pkl`) is
+  estimated in N random worlds drawn from the same distribution as the worlds of the dataset (with `--worlds_from`,
+  the distribution of the source dataset), instead of the few alternative worlds. They are drawn with their own
+  seed (`--ref_seed`, default 0), so the datasets of an experiment get the same reference worlds. In a 4-world
+  experiment, the alternative worlds are the very worlds the models are compared against: a bias computed from them
+  would favor exactly the sentences that tell them apart.
 
 ### Enumeration and sampling
 
@@ -112,8 +118,9 @@ A dataset is saved in `dataset/<folder_name>/`:
 | `train.pkl` | indices of the training formulas (true in the actual world) |
 | `dev_t.pkl` | indices of other true formulas (dev set of the language model; probing) |
 | `dev_f.pkl` | indices of false formulas (probing only, never used for training) |
-| `probs.pkl` | for each training formula, the fraction of the alternative worlds in which it is false (reporting bias, below) |
+| `probs.pkl` | for each training formula, the fraction of the alternative worlds (or of the reference worlds) in which it is false (reporting bias, below) |
 | `act_world.pkl`, `alt_worlds.pkl` | the actual world and the list of the alternative worlds |
+| `ref_worlds.pkl` | FOL, with `--n_ref_worlds`: the reference worlds |
 | `params.pkl` | the generation parameters (PL: a tuple; FOL: a dict, including all the command-line arguments) |
 
 Some analyses add files: `alt_truths.pkl` (PL, `alt_truths.py`: truth values of `dev_t` and `dev_f` in each
@@ -140,8 +147,8 @@ alternative world) and `dev_data.pkl` (FOL, `filter_uw_fol.py` / `filter_uw_fol2
   - the maximum length is the length of the longest formula of the dataset.
 - **Training data per epoch:** `len(train)` formulas drawn with replacement, uniformly, or, with `--r_bias`
   (**reporting bias**), with probabilities proportional to `probs ^ --bias_power`: sentences true in every world have
-  weight 0, and the more alternative worlds a sentence is false in (the more informative it is), the more often it is
-  drawn.
+  weight 0, and the more alternative (or reference) worlds a sentence is false in (the more informative it is), the
+  more often it is drawn.
 - **Optimization:** AdamW, learning rate `--lr` (default 3e-3), batch size `--batch_size` (default 128), seed `--seed`
   (initialization and sampling).
 - **Early stopping:**

@@ -102,7 +102,8 @@ def _index_to_tuple(idx, domain, arity):
         digits.append(domain[r])
     return tuple(reversed(digits))
 
-def generate_worlds(predicates, domain, n_worlds, prop_tf, prop_spread=False):
+def generate_worlds(predicates, domain, n_worlds, prop_tf, prop_spread=False, rng=random):
+    # rng: the random number generator (default: the global one of the random module)
     all_worlds = set()
     max_attempts = n_worlds * 10
     attempts = 0
@@ -114,8 +115,8 @@ def generate_worlds(predicates, domain, n_worlds, prop_tf, prop_spread=False):
             arity = pred.arity
             total_tuples = len(domain) ** arity
             max_true = proportion_count(total_tuples, prop_tf)
-            n_true = random.randint(min(2, max_true), max_true) if prop_spread else max_true
-            sampled_indices = random.sample(range(total_tuples), n_true)
+            n_true = rng.randint(min(2, max_true), max_true) if prop_spread else max_true
+            sampled_indices = rng.sample(range(total_tuples), n_true)
             true_tuples = frozenset(_index_to_tuple(i, domain, arity) for i in sampled_indices)
 
             world_items.append((pred, true_tuples))
@@ -126,6 +127,32 @@ def generate_worlds(predicates, domain, n_worlds, prop_tf, prop_spread=False):
         print(f"WARNING: only {len(all_worlds)} distinct worlds generated after {attempts} attempts "
               f"(n_worlds = {n_worlds} requested).")
     return list(all_worlds)
+
+def world_distribution(args, folder=None):
+    # the parameters of the distribution of the worlds of a dataset ({"prop_tf", "prop_spread"}): from its
+    # command-line arguments, or, if its worlds were reused (--worlds_from), from the dataset they come from
+    if folder is None or args.worlds_from is None:
+        return {"prop_tf": args.prop_tf, "prop_spread": args.prop_spread}
+    with open(Path(folder) / "params.pkl", "rb") as f:
+        src = pickle.load(f)
+    if "world_distribution" in src:
+        return src["world_distribution"]
+    if src["args"].get("worlds_from") is None:
+        return {"prop_tf": src["args"]["prop_tf"], "prop_spread": src["args"].get("prop_spread", False)}
+    raise ValueError(f"The distribution of the worlds of {folder} is unknown (they were reused from another dataset "
+                     f"by an older version of this script).")
+
+def reference_worlds(predicates, domain, n, distribution, seed, exclude):
+    # n distinct random worlds drawn from `distribution` with their own random number generator (so that datasets
+    # sharing their predicates get the same reference worlds for the same seed), none of them equal to `exclude`
+    worlds = generate_worlds(predicates, domain, n + 1, distribution["prop_tf"], distribution["prop_spread"],
+                             rng=random.Random(seed))
+    # (the order of generate_worlds' result depends on the hashes of strings, which change between runs)
+    worlds = sorted(worlds, key=lambda w: sorted((pr._name, pr.arity, sorted(t)) for pr, t in w))
+    worlds = [w for w in worlds if w != exclude][:n]
+    if len(worlds) < n:
+        raise RuntimeError(f"Only {len(worlds)} distinct reference worlds could be generated ({n} requested).")
+    return worlds
 
 def load_worlds(folder, world, number_id, number_pr, min_arity, max_arity):
     # Returns (domain, predicates, act_world, alt_worlds) reusing the domain, the predicates (with their arities)
@@ -237,6 +264,12 @@ def main():
     parser.add_argument("--world", type=int, default=None,
                         help="with --worlds_from: the world of that dataset used as the actual world "
                              "(0: its actual world, i: its alternative world i-1); the others are the alternative worlds")
+    parser.add_argument("--n_ref_worlds", type=int, default=0,
+                        help="number of random reference worlds, drawn from the same distribution as the worlds of the "
+                             "dataset, in which the informativeness of the training formulas (probs.pkl, used by the "
+                             "reporting bias) is estimated; 0: the alternative worlds")
+    parser.add_argument("--ref_seed", type=int, default=0,
+                        help="seed of the reference worlds (the same for all the datasets of an experiment)")
     args = parser.parse_args()
 
     global number_id, number_vr, number_pr, min_depth, max_depth, corpus_size, n_worlds, min_arity, max_arity, domain, variables, predicates, p
@@ -329,11 +362,23 @@ def main():
         depths = Counter(depth_of(i) for i in indices)
         print(f"  depths of {name}: " + ", ".join(f"{d}: {depths[d]}" for d in sorted(depths)))
 
-    #compute probs over alternative worlds (same as PL)
-    print("Computing probabilities over alternative worlds...")
+    # informativeness of each training formula: the fraction of the reference worlds (by default, the alternative
+    # worlds) in which it is false
+    try:
+        distribution = world_distribution(args, DATASET_DIR / args.worlds_from if args.worlds_from else None)
+    except ValueError:
+        if args.n_ref_worlds > 0:
+            raise
+        distribution = None  # (only needed for the reference worlds)
+    if args.n_ref_worlds > 0:
+        ref_worlds = reference_worlds(p, domain, args.n_ref_worlds, distribution, args.ref_seed, act_world)
+        print(f"Computing probabilities over {len(ref_worlds)} reference worlds...")
+    else:
+        ref_worlds = alt_worlds
+        print("Computing probabilities over alternative worlds...")
 
     alt_models = []
-    for alt_w in alt_worlds:
+    for alt_w in ref_worlds:
         alt_dict = {pred: set(tuples) for pred, tuples in alt_w}
         alt_i = InterpretationFunc(set(), alt_dict)
         alt_models.append(Model(set(domain), alt_i))
@@ -350,7 +395,7 @@ def main():
         for model in alt_models:
             if not phi.check_closed(model):
                 false_count += 1
-        probs.append(false_count / len(alt_worlds))
+        probs.append(false_count / len(ref_worlds))
 
     #save everything to disk
     out_dir = DATASET_DIR / args.folder_name
@@ -368,6 +413,9 @@ def main():
         pickle.dump(act_world, f)
     with open(out_dir / "alt_worlds.pkl", "wb") as f:
         pickle.dump(alt_worlds, f)
+    if args.n_ref_worlds > 0:
+        with open(out_dir / "ref_worlds.pkl", "wb") as f:
+            pickle.dump(ref_worlds, f)
 
     # save parameters as a dict with all needed fields
     params = {
@@ -383,6 +431,8 @@ def main():
         'max_depth': max_depth,
         'corpus_size': corpus_size,
         'n_worlds': n_worlds if args.worlds_from is None else 1 + len(alt_worlds),  # (requested / reused)
+        'world_distribution': distribution,
+        'n_ref_worlds': args.n_ref_worlds,  # 0: probs.pkl computed over the alternative worlds
         'args': vars(args) # keep all original CLI args for reference
     }
     with open(out_dir / "params.pkl", "wb") as f:
