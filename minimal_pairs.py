@@ -4,7 +4,9 @@
 #
 # Score of a model for φ:  Δ(φ) = log p(φ) - log p(¬φ)
 #   - GPT-style models: the log-probability of the formula (each token given the previous ones, including [EOS]);
-#   - BERT-style models: the pseudo-log-likelihood (each token masked in turn, given all the others).
+#   - BERT-style models: the pseudo-log-likelihood (each token masked in turn, given all the others);
+#   - ELECTRA-style models: the log-probability, according to the discriminator, that no token was replaced
+#     (sum over the tokens of log(1 - P(replaced))).
 # φ and ¬φ have different lengths, so Δ has an offset that depends on the model and not on the world; the main
 # measure is therefore the AUC of Δ as a predictor of the truth of φ in a world (insensitive to a constant offset):
 # 0.5 = no knowledge of that world, 1 = Δ separates perfectly the φ true in it from the φ false in it. The raw
@@ -66,7 +68,8 @@ def encode_string(s, length):
 
 
 def log_probs(params, state_dict, vocab, strings, device, batch_size=512):
-    # the log-probability (GPT-style) or pseudo-log-likelihood (BERT-style) of each formula string, for a model
+    # the log-probability (GPT-style), pseudo-log-likelihood (BERT-style) or log-probability that no token was
+    # replaced (ELECTRA-style) of each formula string, for a model
     set_model_globals(params, state_dict, vocab)
     length = max(len(tokenize(s, tr.tokenization)) for s in strings) + len(special_tokens(tr.arch, tr.cls))
     if length > tr.max_len:
@@ -87,6 +90,14 @@ def log_probs(params, state_dict, vocab, strings, device, batch_size=512):
                 keep = lab != tr.IGNORE_INDEX
                 tok = lp.gather(-1, lab.clamp(min=0).unsqueeze(-1)).squeeze(-1)
                 out[b:b + batch_size] = (tok * keep).sum(1).cpu()
+        elif tr.arch == "electra":
+            judged = att.bool()
+            if tr.cls:
+                judged[:, 0] = False
+            for b in range(0, len(ids), batch_size):
+                _, logits = model(ids[b:b + batch_size].to(device), att[b:b + batch_size].to(device))
+                original = torch.nn.functional.logsigmoid(-logits.squeeze(-1).double())  # log(1 - P(replaced))
+                out[b:b + batch_size] = (original * judged[b:b + batch_size].to(device)).sum(1).cpu()
         else:
             # one row per (formula, position): the formula with that position masked
             first = 1 if tr.cls else 0
@@ -212,6 +223,9 @@ def main():
         for key in SHARED_PARAMS:
             if ds_params[ds][key] != ref[key]:
                 raise ValueError(f"The datasets {datasets[0]} and {ds} have different {key}.")
+    if len(datasets) < 2 and not args.all_formulas:
+        ap.error("the models were trained on a single world, so no formula can have different truth values in their "
+                 "worlds: use --all_formulas")
     max_depth = args.max_depth if args.max_depth is not None else min(p["max_depth"] for p in ds_params.values()) - 1
     if not 2 <= args.min_depth <= max_depth:
         raise ValueError(f"Invalid depths: [{args.min_depth}, {max_depth}].")
@@ -236,20 +250,23 @@ def main():
                "truth_agreement": {w1: {w2: float(np.mean(truths[w1] == truths[w2])) for w2 in truths}
                                    for w1 in truths},
                "trained": grid(deltas, truths)}
-    rng = np.random.default_rng(args.seed)
-    adv = own_advantage(deltas, truths, own)
-    boot = [own_advantage(deltas, truths, own, rng) for _ in range(args.n_boot)]
-    p_value, n_assign = assignment_test(deltas, truths, own, seed=args.seed)
-    results["advantage"] = {"value": adv, "ci95_formulas": [float(np.nanpercentile(boot, 2.5)),
-                                                            float(np.nanpercentile(boot, 97.5))],
-                            "p_assignments": p_value, "n_assignments": n_assign}
+    several = len(datasets) > 1  # (the own-world advantage needs other worlds)
+    if several:
+        rng = np.random.default_rng(args.seed)
+        adv = own_advantage(deltas, truths, own)
+        boot = [own_advantage(deltas, truths, own, rng) for _ in range(args.n_boot)]
+        p_value, n_assign = assignment_test(deltas, truths, own, seed=args.seed)
+        results["advantage"] = {"value": adv, "ci95_formulas": [float(np.nanpercentile(boot, 2.5)),
+                                                                float(np.nanpercentile(boot, 97.5))],
+                                "p_assignments": p_value, "n_assignments": n_assign}
     if args.untrained:
         u_deltas = {}
         for name, (p, sd, voc, _) in models.items():
             seed = p.get("args", {}).get("seed", 0)
             u_deltas[name] = pair_scores(p, untrained_state_dict(p, sd, voc, seed), voc, formulas, device)
         results["untrained"] = grid(u_deltas, truths)
-        results["untrained_advantage"] = own_advantage(u_deltas, truths, own)
+        if several:
+            results["untrained_advantage"] = own_advantage(u_deltas, truths, own)
 
     for kind in ("trained", "untrained"):
         if kind not in results:
@@ -260,14 +277,17 @@ def main():
         for name in models:
             cells = [f"{results[kind][name][w]['auc']:>10.3f}{'*' if w == own[name] else ' '}" for w in datasets]
             print(f"{name[-11:]:>11} " + " ".join(cells))
-    ci = results["advantage"]["ci95_formulas"]
-    print(f"\nown-world advantage (AUC own - mean AUC others): {adv:+.3f}\n"
-          f"  p = {p_value:.3f} over {n_assign} assignments of the worlds to the models"
-          f"{' (the minimum is 1/' + str(n_assign) + ')' if n_assign < 100 else ''}\n"
-          f"  95% interval over resamples of the formulas (ignores the variation between models): "
-          f"{ci[0]:+.3f} to {ci[1]:+.3f}")
-    if args.untrained:
-        print(f"untrained: {results['untrained_advantage']:+.3f}")
+    if several:
+        ci = results["advantage"]["ci95_formulas"]
+        print(f"\nown-world advantage (AUC own - mean AUC others): {adv:+.3f}\n"
+              f"  p = {p_value:.3f} over {n_assign} assignments of the worlds to the models"
+              f"{' (the minimum is 1/' + str(n_assign) + ')' if n_assign < 100 else ''}\n"
+              f"  95% interval over resamples of the formulas (ignores the variation between models): "
+              f"{ci[0]:+.3f} to {ci[1]:+.3f}")
+        if args.untrained:
+            print(f"untrained: {results['untrained_advantage']:+.3f}")
+    else:
+        print("\n(a single world: no own-world advantage)")
 
     out = args.output or PROBE_RESULTS_DIR / f"minimal_pairs_{args.models[0]}.json"
     PROBE_RESULTS_DIR.mkdir(exist_ok=True)

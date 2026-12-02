@@ -13,6 +13,7 @@ STRINGS = ["∃aAa", "¬∃a∧Aa¬Ba", "∃a∃b∧AaBb"]
 
 def tiny_model(arch, seed=0):
     # (params, state dict, vocab) of a small randomly initialized model
+    # (tr.arch: read by EncoderTransformer; reset to "bert" afterwards)
     vocab = build_vocab("fol", False, "char", ["A", "B", "a", "b"], arch=arch, notation="polish")
     params = {"hidden": 16, "heads": 2, "layers": 2, "arch": arch, "cls": False, "tokenization": "char",
               "notation": "polish"}
@@ -20,7 +21,10 @@ def tiny_model(arch, seed=0):
     tr.hidden, tr.heads, tr.layers, tr.arch, tr.cls = 16, 2, 2, arch, False
     tr.pad_id = vocab.index(PAD_TOKEN)
     torch.manual_seed(seed)
-    return params, tr.EncoderTransformer().state_dict(), vocab
+    try:
+        return params, tr.EncoderTransformer().state_dict(), vocab
+    finally:
+        tr.arch = "bert"
 
 
 def run(model, ids):
@@ -66,6 +70,21 @@ class TestMinimalPairs(unittest.TestCase):
                     masked = list(ids)
                     masked[t] = vocab.index(MASK_TOKEN)
                     expected += run(model, masked)[t, ids[t]].item()
+                self.assertAlmostEqual(g, expected, places=4)
+
+    def test_electra_scores(self):
+        # sum over the tokens of log(1 - P(replaced)), each formula alone (no padding)
+        params, sd, vocab = tiny_model("electra")
+        self.assertEqual(sd["mlm_head.weight"].shape[0], 1)
+        got = log_probs(params, sd, vocab, STRINGS, "cpu")
+        model = tr.EncoderTransformer()
+        model.load_state_dict(sd)
+        model.eval()
+        with torch.no_grad():
+            for s, g in zip(STRINGS, got):
+                ids = [vocab.index(t) for t in tokenize(s, "char")]
+                _, logits = model(torch.tensor([ids]), torch.ones(1, len(ids), dtype=torch.long))
+                expected = torch.nn.functional.logsigmoid(-logits[0, :, 0].double()).sum().item()
                 self.assertAlmostEqual(g, expected, places=4)
 
     def test_advantage_and_assignments(self):

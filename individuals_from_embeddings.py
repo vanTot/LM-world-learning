@@ -134,9 +134,11 @@ def untrained_state_dict(params, state_dict, vocab, seed):
 
 
 def predicate_vectors(state_dict, vocab, tokens):
-    # {"input": E_in, "output": E_out}: the static vectors of the tokens (one row per token)
+    # {"input": E_in, "output": E_out}: the static vectors of the tokens (one row per token); the discriminator of an
+    # ELECTRA-style model has no output vectors (its output layer has a single output), only "input"
     ids = [vocab.index(t) for t in tokens]
-    return {kind: state_dict[key][ids].double().numpy() for kind, key in EMBEDDINGS.items()}
+    return {kind: state_dict[key][ids].double().numpy() for kind, key in EMBEDDINGS.items()
+            if state_dict[key].shape[0] == len(vocab)}
 
 
 # ---------------------------------------------------------------- does the model know its world?
@@ -194,6 +196,8 @@ def predicate_loss(params, state_dict, vocab, pred_tokens, indices, seed, device
 def world_knowledge(models, preds, n_sentences, seed, device):
     # {"datasets": [...], "loss": {model: {dataset: loss on the predicates of its dev_t}}, "advantage": {dataset: mean
     # loss of the other models - loss of the model trained on it}}; the datasets are those of the models
+    # (ELECTRA-style models, which predict no tokens, are left out: see minimal_pairs.py)
+    models = {name: m for name, m in models.items() if m[0]["arch"] != "electra"}
     datasets = list(dict.fromkeys(m[0]["dataset_folder"] for m in models.values()))
     loss = {name: {} for name in models}
     for ds in datasets:
@@ -266,13 +270,15 @@ def style(ax):
 
 def plot_spectra(results, path):
     import matplotlib.pyplot as plt
-    kinds = list(EMBEDDINGS)
+    kinds = [k for k in EMBEDDINGS if any(k in res["trained"] for res in results["models"].values())]
     fig, axes = plt.subplots(1, len(kinds), figsize=(5 * len(kinds), 3.6), sharey=True, facecolor=SURFACE)
     names = list(results["models"])
     for ax, kind in zip(np.atleast_1d(axes), kinds):
         style(ax)
         for i, name in enumerate(names):
             res = results["models"][name]
+            if kind not in res["trained"]:
+                continue
             v = res["trained"][kind]["pca_explained_variance"]
             color = SERIES[i] if len(names) <= len(SERIES) else SERIES[0]
             label = f"{name} (world {res['world']})" if len(names) <= len(SERIES) else None
@@ -399,7 +405,7 @@ def main():
     print(f"\nDo the models know their world? Loss on the predicates of the true sentences (dev_t) of each dataset "
           f"(chance: {wk['chance']:.3f}):")
     print(f"  {'model':40} " + " ".join(f"{ds[-12:]:>12}" for ds in wk["datasets"]))
-    for name in models:
+    for name in wk["loss"]:
         own = models[name][0]["dataset_folder"]
         print(f"  {name[-40:]:40} " + " ".join(f"{wk['loss'][name][ds]:11.4f}" + ("*" if ds == own else " ")
                                               for ds in wk["datasets"]))
@@ -408,6 +414,8 @@ def main():
             f"{wk['advantage'][ds]:+11.4f} " if ds in wk["advantage"] else f"{'-':>11} " for ds in wk["datasets"]))
         print("  (*: the model trained on the dataset; advantage: mean loss of the other models minus loss of the "
               "model trained on the dataset, > 0 if the models know their world)")
+    if len(wk["loss"]) < len(models):
+        print("  (ELECTRA-style models predict no tokens and are left out: use minimal_pairs.py)")
 
     for name, (params, state_dict, vocab, checkpoint) in models.items():
         ds_params, ds_worlds = load_dataset_worlds(DATASET_DIR / params["dataset_folder"])

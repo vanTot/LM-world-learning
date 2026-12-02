@@ -209,7 +209,8 @@ alternative world) and `dev_data.pkl` (FOL, `filter_uw_fol.py` / `filter_uw_fol2
 `minimal_pairs.py --models <model> [<model> ...]` scores the models on pairs φ / ¬φ: exactly one of them is true in
 any world, and a model that knows its world should give the true one the higher probability.
 - **Score of a model for φ:** Δ = log p(φ) − log p(¬φ): the log-probability for GPT-style models, the
-  pseudo-log-likelihood (each token masked in turn) for BERT-style models.
+  pseudo-log-likelihood (each token masked in turn) for BERT-style models, and for ELECTRA-style models the
+  log-probability, according to the discriminator, that no token was replaced (Σ log(1 − P(replaced))).
 - **Measure:** the AUC of Δ as a predictor of the truth of φ in a world. AUC is insensitive to a constant offset, so
   the fact that ¬φ is longer than φ doesn't matter. 0.5 means no knowledge of that world.
 - **Grid:** models trained on datasets generated with `--worlds_from` share their language, so they are scored on the
@@ -243,6 +244,8 @@ Do the individuals of the world show up in the static encodings of the unary pre
   - **Controls:** the other worlds (models trained on datasets generated with `--worlds_from` share the predicates and
     the worlds), shuffled extensions (permutation test), extension sizes only, untrained models.
   - **Also:** the PCA spectrum of the vectors against the expected dimension.
+  - ELECTRA-style models: only the input embeddings (the discriminator has no output vectors), and no masked-predicate
+    check (use `minimal_pairs.py`).
   - **Output:** the results in `probe_results/individuals_<model>.json`, the plots (spectra, biplots, one panel per
     individual) in `plots/individuals/<model>/`.
 

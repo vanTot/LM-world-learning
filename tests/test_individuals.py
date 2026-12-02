@@ -71,6 +71,18 @@ class TestIndividualsFromEmbeddings(unittest.TestCase):
         self.assertEqual(res["expected_dimension"], 5)  # the columns sum to a constant, absorbed by the intercept
         self.assertGreater(sum(res["pca_explained_variance"][:5]), 1 - 1e-9)
 
+    def test_predicate_vectors_electra(self):
+        # the discriminator of an ELECTRA-style model has no output vectors
+        import torch
+        from individuals_from_embeddings import predicate_vectors
+        vocab = ["[PAD]", "[MASK]", "A", "B", "a"]
+        sd = {"tok_emb.weight": torch.randn(5, 4), "mlm_head.weight": torch.randn(5, 4)}
+        self.assertEqual(set(predicate_vectors(sd, vocab, ["A", "B"])), {"input", "output"})
+        sd["mlm_head.weight"] = torch.randn(1, 4)
+        vectors = predicate_vectors(sd, vocab, ["A", "B"])
+        self.assertEqual(set(vectors), {"input"})
+        self.assertTrue(np.allclose(vectors["input"], sd["tok_emb.weight"][2:4].numpy()))
+
     def test_predicate_tokens(self):
         from classes_fol import P
         preds = [P("A", 1), P("C", 1)]
